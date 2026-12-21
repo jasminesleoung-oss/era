@@ -509,3 +509,9 @@ button.lineup-check:hover { color: var(--lime); }
 .note-tile-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 16px; }
 .note-preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 6px; font-size: 14px; color: var(--muted); line-height: 1.4; }
 .note-foot { margin-top: 10px; }
+
+.note-list { margin-top: 4px; }
+.note-row { display: block; width: 100%; text-align: left; background: transparent; border: none; border-bottom: 1px solid var(--line); color: var(--text); font-family: inherit; cursor: pointer; padding: 14px 0; }
+.note-list > .note-row:last-child { border-bottom: none; }
+.note-edit { padding: 12px 0 4px; border-bottom: 1px solid var(--line); }
+.notes-card .shop-empty { margin-top: 8px; }

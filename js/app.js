@@ -770,7 +770,7 @@
     // shopping
     var openItems = Store.state.shoppingList.filter(function (i) { return !i.done; }).length;
     if (openItems) {
-      row('🛒', plural(openItems, 'thing') + ' on your shopping list', null, null, function () { listsTab = 'shopping'; setView('lists'); });
+      row('🛒', plural(openItems, 'thing') + ' on your shopping list', null, null, function () { setView('lists'); });
     }
 
     if (!rows.length) return null;
@@ -1113,7 +1113,6 @@
   };
 
   // ==== LISTS (shopping list + notes) ====================================
-  var listsTab = 'shopping';
   var focusNoteId = null;
 
   function shoppingPanel() {
@@ -1193,34 +1192,35 @@
 
   var openNoteId = null;
   function notesPanel() {
-    var wrap = el('<div class="stack"></div>');
-    var addBtn = el('<button class="btn primary wide">+ new note</button>');
-    addBtn.addEventListener('click', function () { openNoteId = Store.addNote(); focusNoteId = openNoteId; render(); });
-    wrap.appendChild(addBtn);
+    var card = el('<div class="card notes-card"></div>');
+    var head = el('<div class="shop-head"><h3>notes 📝</h3><button type="button" class="chip">+ new</button></div>');
+    head.querySelector('.chip').addEventListener('click', function () { openNoteId = Store.addNote(); focusNoteId = openNoteId; render(); });
+    card.appendChild(head);
 
     var notes = Store.state.notes.slice().sort(function (a, b) { return (b.updated || 0) - (a.updated || 0); });
     if (!notes.length) {
-      wrap.appendChild(el('<div class="card"><p class="shop-empty" style="margin:0">no notes yet. Jot down ideas, reminders, things to ask the doctor 📝</p></div>'));
+      card.appendChild(el('<p class="shop-empty">nothing here yet. Jot down ideas, reminders, things to ask the doctor ✨</p>'));
     }
+    var list = el('<div class="note-list"></div>');
     notes.forEach(function (n) {
       var dateStr = new Date(n.updated || Date.now()).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
       if (openNoteId !== n.id) {
         var preview = (n.body || '').trim().split('\n').filter(Boolean).slice(0, 2).join(' · ');
-        var tile = el('<button type="button" class="card note-tile"><span class="note-tile-top"><strong>' +
+        var row = el('<button type="button" class="note-row"><span class="note-tile-top"><strong>' +
           (n.title.trim() ? esc(n.title) : '<span class="muted">untitled</span>') + '</strong><span class="muted small">' + esc(dateStr) + '</span></span>' +
           (preview ? '<span class="note-preview">' + esc(preview) + '</span>' : '') + '</button>');
-        tile.addEventListener('click', function () { openNoteId = n.id; focusNoteId = n.id; render(); });
-        wrap.appendChild(tile);
+        row.addEventListener('click', function () { openNoteId = n.id; focusNoteId = n.id; render(); });
+        list.appendChild(row);
         return;
       }
-      var card = el('<div class="card note-card"></div>');
-      card.innerHTML =
+      var edit = el('<div class="note-edit"></div>');
+      edit.innerHTML =
         '<input class="note-title" placeholder="title" autocomplete="off" value="' + esc(n.title) + '">' +
         '<textarea class="note-body" placeholder="write something…"></textarea>' +
         '<div class="note-foot"><button class="link-btn" data-act="delete">delete</button>' +
         '<button class="btn small" data-act="done">done</button></div>';
-      var titleEl = card.querySelector('.note-title');
-      var bodyEl = card.querySelector('.note-body');
+      var titleEl = edit.querySelector('.note-title');
+      var bodyEl = edit.querySelector('.note-body');
       bodyEl.value = n.body || '';
       function autosize() { bodyEl.style.height = 'auto'; bodyEl.style.height = Math.max(120, bodyEl.scrollHeight) + 'px'; }
       var timer = null;
@@ -1228,35 +1228,30 @@
       function saveSoon() { clearTimeout(timer); timer = setTimeout(flush, 300); }
       titleEl.addEventListener('input', saveSoon);
       bodyEl.addEventListener('input', function () { autosize(); saveSoon(); });
-      card.querySelector('[data-act=done]').addEventListener('click', function () {
+      edit.querySelector('[data-act=done]').addEventListener('click', function () {
         clearTimeout(timer);
         if (!(titleEl.value.trim() || bodyEl.value.trim())) Store.deleteNote(n.id); else flush();
         openNoteId = null; render();
       });
-      card.querySelector('[data-act=delete]').addEventListener('click', function () {
+      edit.querySelector('[data-act=delete]').addEventListener('click', function () {
         if (!(titleEl.value.trim() || bodyEl.value.trim()) || confirm('Delete this note?')) {
           clearTimeout(timer); Store.deleteNote(n.id); openNoteId = null; render();
         }
       });
-      wrap.appendChild(card);
+      list.appendChild(edit);
       setTimeout(autosize, 0);
       if (focusNoteId === n.id) { setTimeout(function () { (n.title ? bodyEl : titleEl).focus(); }, 0); }
     });
+    card.appendChild(list);
     focusNoteId = null;
-    return wrap;
+    return card;
   }
 
   views.lists = function () {
     var wrap = el('<section class="stack"></section>');
     wrap.appendChild(el('<div class="hello"><h1>lists 📝</h1><p class="muted">groceries and notes to self</p></div>'));
-    var seg = el('<div class="seg" style="margin-bottom:0">' +
-      '<button type="button" class="seg-btn' + (listsTab === 'shopping' ? ' active' : '') + '" data-tab="shopping">🛒 shopping</button>' +
-      '<button type="button" class="seg-btn' + (listsTab === 'notes' ? ' active' : '') + '" data-tab="notes">📝 notes</button></div>');
-    seg.querySelectorAll('.seg-btn').forEach(function (b) {
-      b.addEventListener('click', function () { listsTab = b.dataset.tab; openNoteId = null; render(); });
-    });
-    wrap.appendChild(seg);
-    wrap.appendChild(listsTab === 'notes' ? notesPanel() : shoppingPanel());
+    wrap.appendChild(shoppingPanel());
+    wrap.appendChild(notesPanel());
     return wrap;
   };
 
