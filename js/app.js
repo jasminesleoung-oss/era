@@ -120,7 +120,6 @@
 
   var WORKOUT_TYPES = [
     'Strength (Full-body)', 'Strength (Upper+Core)', 'Strength (Lower-body)',
-    'Strength (Push)', 'Strength (Pull)', 'Strength (Legs)',
     'F45 – Resistance', 'F45 – Cardio', 'Running/Spin', 'Cardio', 'HIIT',
     'Yoga/Mobility', 'Sport', 'Walk', 'Other'
   ];
@@ -555,8 +554,7 @@
   // ---- fit check: 3 strength + 2 cardio a week, any order, 2 rest days ----
   function fitCard() {
     var today = Store.todayISO();
-    var split = Store.state.profile.split === 'ppl' ? 'ppl' : 'ulf';
-    var slots = Plans.fillWeekSlots(Store.workoutsThisWeek(), split);
+    var slots = Plans.fillWeekSlots(Store.workoutsThisWeek());
     var core = slots.filter(function (s) { return !s.optional; });
     var doneCount = core.filter(function (s) { return s.workout; }).length;
     var restTaken = Store.restDaysTakenThisWeek();
@@ -569,14 +567,6 @@
       ' this week · 3 strength + 2 cardio, any order 🎲</p>'));
     card.appendChild(el('<div class="bar" style="margin:8px 0 12px"><div class="bar-fill" style="width:' +
       Math.round((doneCount / core.length) * 100) + '%"></div></div>'));
-
-    var splitSeg = el('<div class="seg" style="margin-bottom:10px">' + Object.keys(Plans.SPLITS).map(function (k) {
-      return '<button type="button" class="seg-btn' + (k === split ? ' active' : '') + '" data-split="' + k + '">' + esc(Plans.SPLITS[k].label) + '</button>';
-    }).join('') + '</div>');
-    splitSeg.querySelectorAll('.seg-btn').forEach(function (b) {
-      b.addEventListener('click', function () { Store.setProfile({ split: b.dataset.split }); render(); });
-    });
-    card.appendChild(splitSeg);
 
     var list = el('<ul class="mini-list lineup-list"></ul>');
     slots.forEach(function (slot) {
@@ -613,10 +603,9 @@
       '<li><strong>3 strength + 2 cardio.</strong> ACSM’s baseline is 2–3 strength days a week (about 48 hours before training the same muscles again) plus regular cardio. Your walks count toward the weekly activity total too.</li>' +
       '<li><strong>Only 2 cardio days.</strong> Research on combining lifting and cardio finds 3+ endurance sessions a week can blunt strength gains, while 2 mostly doesn’t. So: one easy zone-2 day, one interval day.</li>' +
       '<li><strong>Space it out.</strong> Keep a day between strength sessions, skip intervals the day before lower body, and if you do two things in one day, lift first.</li>' +
-      '<li><strong>Push/pull/legs vs upper/lower/full:</strong> with only 3 strength days, upper/lower/full hits most muscles about twice a week, which is what the research on training frequency leans toward (a 2016 meta-analysis found twice a week beat once; a 2018 one found little difference when total sets match). PPL really shines run 6 days a week, but with 3 it’s still a solid plan, and a great one if you’re training with someone who does it. Pick the one you’ll stick to; you can flip the switch above anytime.</li>' +
       '<li><strong>A week that works:</strong> mon lower · tue zone-2 · wed rest · thu upper + core · fri intervals · sat full-body · sun rest. Shuffle freely.</li>' +
       '<li><strong>Missed one?</strong> Skip it. No make-ups, no doubling up. Showing up most weeks beats catching up.</li>' +
-      '</ul><p class="muted small" style="margin-top:10px">based on ACSM position stands, NSCA’s review of concurrent training, and Schoenfeld’s training-frequency meta-analyses.</p></div>';
+      '</ul><p class="muted small" style="margin-top:10px">based on ACSM position stands, NSCA’s review of concurrent training.</p></div>';
     card.appendChild(why);
 
     card.appendChild(el('<button class="link-btn" id="openExercises" style="margin-top:12px">📈 track your exercise numbers</button>'));
@@ -731,9 +720,8 @@
     }
 
     // workout
-    var split = Store.state.profile.split === 'ppl' ? 'ppl' : 'ulf';
     var todaysWorkouts = Store.workoutsOn(today);
-    var slots = Plans.fillWeekSlots(Store.workoutsThisWeek(), split);
+    var slots = Plans.fillWeekSlots(Store.workoutsThisWeek());
     if (todaysWorkouts.length) {
       row('💪', 'moved today: ' + esc(todaysWorkouts[0].name || todaysWorkouts[0].type) + ' ✓');
     } else if (Store.isRestDay(today)) {

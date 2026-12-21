@@ -7,11 +7,8 @@
    research suggests 2 cardio days interfere with strength gains far less than
    3+ — one easy zone-2 day and one interval day covers both fitness bases.
 
-   Two strength splits to choose from:
-   - 'ulf'  lower / upper + core / full-body — with 3 strength days this hits
-            most muscles about twice a week
-   - 'ppl'  push / pull / legs — each muscle once a week on 3 days (the usual
-            PPL setup gets twice-weekly by running it 6 days) */
+   Strength split: lower / upper + core / full-body — with 3 strength days
+   this hits most muscles about twice a week. */
 
 var Plans = (function () {
   var REST_DAYS = 2;
@@ -43,20 +40,6 @@ var Plans = (function () {
         { id: 'full', label: 'full-body strength', emoji: '💪', preset: 'Strength (Full-body)', kind: 'strength', area: 'full',
           detail: 'Squat, push, pull, hinge — F45 resistance counts.',
           match: function (t) { return t.indexOf('Strength') === 0 || t === 'F45 – Resistance'; } }
-      ]
-    },
-    ppl: {
-      label: 'push / pull / legs',
-      slots: [
-        { id: 'push', label: 'push day', emoji: '🫸', preset: 'Strength (Push)', kind: 'strength', area: 'upper',
-          detail: 'Chest & shoulder press, triceps — 3×8–12.',
-          match: function (t) { return t === 'Strength (Push)' || t === 'Strength (Upper+Core)' || GENERIC.indexOf(t) !== -1; } },
-        { id: 'pull', label: 'pull day', emoji: '🫷', preset: 'Strength (Pull)', kind: 'strength', area: 'upper',
-          detail: 'Rows, pull-downs, biceps, rear delts — 3×8–12.',
-          match: function (t) { return t === 'Strength (Pull)' || t === 'Strength (Upper+Core)' || GENERIC.indexOf(t) !== -1; } },
-        { id: 'legs', label: 'leg day', emoji: '🦵', preset: 'Strength (Legs)', kind: 'strength', area: 'lower',
-          detail: 'Squat, RDL, lunge, calves — 3×8–10.',
-          match: function (t) { return t === 'Strength (Legs)' || t === 'Strength (Lower-body)' || GENERIC.indexOf(t) !== -1; } }
       ]
     }
   };
