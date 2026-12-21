@@ -4,7 +4,7 @@
   var viewEl = document.getElementById('view');
   var tabbar = document.getElementById('tabbar');
   var toastEl = document.getElementById('toast');
-  var current = 'fitness';
+  var current = 'today';
   var LAST_VIEW_KEY = 'era:lastView';
 
   // ---- tiny helpers ---------------------------------------------------
@@ -99,7 +99,7 @@
   }
 
   function render() {
-    var fn = views[current] || views.fitness;
+    var fn = views[current] || views.today;
     viewEl.innerHTML = '';
     viewEl.appendChild(fn());
     viewEl.scrollTop = 0;
@@ -676,10 +676,20 @@
       function () { return editingWorkoutId; }, function (v) { editingWorkoutId = v; });
     wireWorkoutForm(wFormWrap, function () { clearFormDraft('workout'); render(); });
 
+    if (pendingWorkoutPreset) {
+      var presetType = pendingWorkoutPreset;
+      pendingWorkoutPreset = null;
+      var sel = wFormWrap.querySelector('select[name=type]');
+      if (sel) sel.value = presetType;
+      wFormWrap.style.display = 'block';
+      setTimeout(function () { wFormWrap.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 60);
+    }
+
     return card;
   }
 
   // ---- today: the few things worth doing right now ------------------------
+  var pendingWorkoutPreset = null;
   function todayCard(t) {
     var today = Store.todayISO();
     var rows = [];
@@ -730,8 +740,8 @@
       var next = Plans.suggestNext(slots, Store.workoutsOn(Cycle.addDays(today, -1)));
       if (!next) row('🎉', 'this week’s lineup is done. Anything else is a bonus.');
       else row('💪', 'next up: ' + next.emoji + ' ' + esc(next.label), 'log it', function () {
-        var b = viewEl.querySelector('.lineup-add[data-preset="' + next.preset + '"]') || viewEl.querySelector('#toggleWorkoutForm');
-        if (b) b.click();
+        pendingWorkoutPreset = next.preset;
+        setView('fitness');
       });
     }
 
@@ -769,22 +779,27 @@
     return card;
   }
 
+  views.today = function () {
+    var t = Formulas.targets(Store.state.profile);
+    var firstName = (Store.state.profile.name || '').trim().split(/\s+/)[0];
+    var wrap = el('<section class="stack"></section>');
+    wrap.appendChild(el(
+      '<div class="hello"><h1>' + (firstName ? 'hey ' + esc(firstName) : 'hey bestie') +
+      ' 💅</h1><p class="muted">' + prettyDate(Store.todayISO()) + ' · let’s get it ✨</p></div>'
+    ));
+    var todayEl = todayCard(t);
+    if (todayEl) wrap.appendChild(todayEl);
+    else wrap.appendChild(el('<div class="card"><h3>today ✨</h3><p class="muted">nothing queued up. Log something on the fitness tab or add a med on wellness.</p></div>'));
+    wrap.appendChild(streakCard());
+    return wrap;
+  };
+
   views.fitness = function () {
     editingWorkoutId = null;
     editingMealId = null;
     var wrap = el('<section class="stack"></section>');
     var t = Formulas.targets(Store.state.profile);
-    var today = Store.todayISO();
-    var firstName = (Store.state.profile.name || '').trim().split(/\s+/)[0];
-
-    wrap.appendChild(el(
-      '<div class="hello"><h1>' + (firstName ? 'hey ' + esc(firstName) : 'hey bestie') +
-      ' 💅</h1><p class="muted">' + prettyDate(today) + ' · let’s get it ✨</p></div>'
-    ));
-
-    var todayEl = todayCard(t);
-    if (todayEl) wrap.appendChild(todayEl);
-    wrap.appendChild(streakCard());
+    wrap.appendChild(el('<div class="hello"><h1>fitness 💪</h1><p class="muted">fuel + movement</p></div>'));
 
     if (!t) {
       wrap.appendChild(el(
@@ -1102,16 +1117,17 @@
   var focusNoteId = null;
 
   function shoppingPanel() {
-    var wrap = el('<div class="stack"></div>');
     var items = Store.state.shoppingList;
     var open = items.filter(function (i) { return !i.done; });
     var done = items.filter(function (i) { return i.done; });
 
-    var card = el('<div class="card"></div>');
+    var card = el('<div class="card shop-card"></div>');
     card.innerHTML =
-      '<form id="shopForm" class="search-row" autocomplete="off">' +
-      '<input name="item" placeholder="add an item (or a few, comma separated)" autocomplete="off" enterkeyhint="done">' +
-      '<button class="btn primary small" type="submit">add</button></form>';
+      '<div class="shop-head"><h3>shopping 🛒</h3>' +
+      (items.length ? '<span class="shop-count">' + (open.length ? open.length + ' to get' : 'all done ✓') + '</span>' : '') + '</div>' +
+      '<form id="shopForm" class="shop-add" autocomplete="off">' +
+      '<input name="item" placeholder="add something…" autocomplete="off" enterkeyhint="done">' +
+      '<button class="shop-add-btn" type="submit" aria-label="add">+</button></form>';
     card.querySelector('#shopForm').addEventListener('submit', function (ev) {
       ev.preventDefault();
       var v = ev.target.item.value;
@@ -1126,99 +1142,105 @@
     // usual items you've added before and that aren't on the list right now
     var onList = {};
     open.forEach(function (i) { onList[i.name.toLowerCase()] = true; });
-    var usuals = Store.state.shopHistory.filter(function (n) { return !onList[n.toLowerCase()]; }).slice(0, 12);
+    var usuals = Store.state.shopHistory.filter(function (n) { return !onList[n.toLowerCase()]; }).slice(0, 10);
     if (usuals.length) {
-      card.appendChild(el('<div class="recent-label" style="margin-top:12px">your usual stuff — tap to add 🛒</div>'));
-      var chips = el('<div class="recent-chips" style="margin-bottom:0"></div>');
+      var chips = el('<div class="shop-usuals"></div>');
       usuals.forEach(function (n) {
-        var chip = el('<button type="button" class="chip">' + esc(n) + '</button>');
+        var chip = el('<button type="button" class="chip">+ ' + esc(n) + '</button>');
         chip.addEventListener('click', function () { Store.addShopItem(n); render(); });
         chips.appendChild(chip);
       });
       card.appendChild(chips);
     }
-    wrap.appendChild(card);
 
     function row(i) {
       var li = el('<li class="shop-item' + (i.done ? ' done' : '') + '">' +
-        '<button class="checkin-btn' + (i.done ? ' done-today' : ' primary') + '" title="toggle">✓</button>' +
-        '<span class="entry-main">' + esc(i.name) + '</span>' +
+        '<button class="shop-check' + (i.done ? ' on' : '') + '" aria-label="toggle">' + (i.done ? '✓' : '') + '</button>' +
+        '<span class="shop-name">' + esc(i.name) + '</span>' +
         '<button class="icon-btn del" title="remove">✕</button></li>');
       function toggle() { Store.toggleShopItem(i.id); render(); }
-      li.querySelector('.checkin-btn').addEventListener('click', function (e) { e.stopPropagation(); toggle(); });
-      li.querySelector('.entry-main').addEventListener('click', toggle);
+      li.querySelector('.shop-check').addEventListener('click', function (e) { e.stopPropagation(); toggle(); });
+      li.querySelector('.shop-name').addEventListener('click', toggle);
       li.querySelector('.del').addEventListener('click', function (e) {
         e.stopPropagation(); Store.deleteShopItem(i.id); render();
       });
       return li;
     }
 
-    var listCard = el('<div class="card"></div>');
-    listCard.appendChild(el('<div class="card-head"><h3>shopping list 🛒</h3></div>'));
-    if (!open.length && !done.length) {
-      listCard.appendChild(el('<p class="muted">nothing on the list — add something above 👆</p>'));
+    if (!items.length) {
+      card.appendChild(el('<p class="shop-empty">your list is empty. Add what you need above, and the things you add often will show up as quick chips ✨</p>'));
     } else {
       if (open.length) {
-        var ul = el('<ul class="entry-list"></ul>');
+        var ul = el('<ul class="shop-list"></ul>');
         open.forEach(function (i) { ul.appendChild(row(i)); });
-        listCard.appendChild(ul);
+        card.appendChild(ul);
       } else {
-        listCard.appendChild(el('<p class="muted">all done — nice 💅</p>'));
+        card.appendChild(el('<p class="shop-empty">everything’s in the cart 💅</p>'));
       }
       if (done.length) {
-        listCard.appendChild(el('<div class="quick-label">in the cart (' + done.length + ')</div>'));
-        var dul = el('<ul class="entry-list"></ul>');
+        var det = el('<details class="shop-cart"><summary>in the cart (' + done.length + ')</summary></details>');
+        var dul = el('<ul class="shop-list"></ul>');
         done.forEach(function (i) { dul.appendChild(row(i)); });
-        listCard.appendChild(dul);
-        var clearBtn = el('<button class="link-btn" style="margin-top:12px">clear checked items</button>');
+        det.appendChild(dul);
+        var clearBtn = el('<button class="link-btn" style="margin-top:10px">clear checked items</button>');
         clearBtn.addEventListener('click', function () { Store.clearDoneShopItems(); render(); });
-        listCard.appendChild(clearBtn);
+        det.appendChild(clearBtn);
+        card.appendChild(det);
       }
     }
-    wrap.appendChild(listCard);
-    return wrap;
+    return card;
   }
 
+  var openNoteId = null;
   function notesPanel() {
     var wrap = el('<div class="stack"></div>');
     var addBtn = el('<button class="btn primary wide">+ new note</button>');
-    addBtn.addEventListener('click', function () { focusNoteId = Store.addNote(); render(); });
+    addBtn.addEventListener('click', function () { openNoteId = Store.addNote(); focusNoteId = openNoteId; render(); });
     wrap.appendChild(addBtn);
 
     var notes = Store.state.notes.slice().sort(function (a, b) { return (b.updated || 0) - (a.updated || 0); });
     if (!notes.length) {
-      wrap.appendChild(el('<div class="card"><p class="muted">no notes yet — jot anything down: ideas, reminders, things to ask the doctor 📝</p></div>'));
+      wrap.appendChild(el('<div class="card"><p class="shop-empty" style="margin:0">no notes yet. Jot down ideas, reminders, things to ask the doctor 📝</p></div>'));
     }
     notes.forEach(function (n) {
+      var dateStr = new Date(n.updated || Date.now()).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+      if (openNoteId !== n.id) {
+        var preview = (n.body || '').trim().split('\n').filter(Boolean).slice(0, 2).join(' · ');
+        var tile = el('<button type="button" class="card note-tile"><span class="note-tile-top"><strong>' +
+          (n.title.trim() ? esc(n.title) : '<span class="muted">untitled</span>') + '</strong><span class="muted small">' + esc(dateStr) + '</span></span>' +
+          (preview ? '<span class="note-preview">' + esc(preview) + '</span>' : '') + '</button>');
+        tile.addEventListener('click', function () { openNoteId = n.id; focusNoteId = n.id; render(); });
+        wrap.appendChild(tile);
+        return;
+      }
       var card = el('<div class="card note-card"></div>');
       card.innerHTML =
         '<input class="note-title" placeholder="title" autocomplete="off" value="' + esc(n.title) + '">' +
         '<textarea class="note-body" placeholder="write something…"></textarea>' +
-        '<div class="note-foot"><span class="muted small">edited ' + esc(new Date(n.updated || Date.now()).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })) + '</span>' +
-        '<button class="link-btn">delete</button></div>';
+        '<div class="note-foot"><button class="link-btn" data-act="delete">delete</button>' +
+        '<button class="btn small" data-act="done">done</button></div>';
       var titleEl = card.querySelector('.note-title');
       var bodyEl = card.querySelector('.note-body');
       bodyEl.value = n.body || '';
-      function autosize() { bodyEl.style.height = 'auto'; bodyEl.style.height = Math.max(90, bodyEl.scrollHeight) + 'px'; }
+      function autosize() { bodyEl.style.height = 'auto'; bodyEl.style.height = Math.max(120, bodyEl.scrollHeight) + 'px'; }
       var timer = null;
-      function saveSoon() {
-        clearTimeout(timer);
-        timer = setTimeout(function () { Store.updateNote(n.id, { title: titleEl.value, body: bodyEl.value }); }, 300);
-      }
-      // flush right away if the app gets backgrounded mid-typing
       function flush() { clearTimeout(timer); Store.updateNote(n.id, { title: titleEl.value, body: bodyEl.value }); }
+      function saveSoon() { clearTimeout(timer); timer = setTimeout(flush, 300); }
       titleEl.addEventListener('input', saveSoon);
       bodyEl.addEventListener('input', function () { autosize(); saveSoon(); });
-      titleEl.addEventListener('blur', flush);
-      bodyEl.addEventListener('blur', flush);
-      card.querySelector('.link-btn').addEventListener('click', function () {
+      card.querySelector('[data-act=done]').addEventListener('click', function () {
+        clearTimeout(timer);
+        if (!(titleEl.value.trim() || bodyEl.value.trim())) Store.deleteNote(n.id); else flush();
+        openNoteId = null; render();
+      });
+      card.querySelector('[data-act=delete]').addEventListener('click', function () {
         if (!(titleEl.value.trim() || bodyEl.value.trim()) || confirm('Delete this note?')) {
-          clearTimeout(timer); Store.deleteNote(n.id); render();
+          clearTimeout(timer); Store.deleteNote(n.id); openNoteId = null; render();
         }
       });
       wrap.appendChild(card);
       setTimeout(autosize, 0);
-      if (focusNoteId === n.id) { setTimeout(function () { titleEl.focus(); }, 0); }
+      if (focusNoteId === n.id) { setTimeout(function () { (n.title ? bodyEl : titleEl).focus(); }, 0); }
     });
     focusNoteId = null;
     return wrap;
@@ -1226,12 +1248,12 @@
 
   views.lists = function () {
     var wrap = el('<section class="stack"></section>');
-    wrap.appendChild(el('<div class="hello"><h1>lists 📝</h1><p class="muted">shopping + notes</p></div>'));
+    wrap.appendChild(el('<div class="hello"><h1>lists 📝</h1><p class="muted">groceries and notes to self</p></div>'));
     var seg = el('<div class="seg" style="margin-bottom:0">' +
       '<button type="button" class="seg-btn' + (listsTab === 'shopping' ? ' active' : '') + '" data-tab="shopping">🛒 shopping</button>' +
       '<button type="button" class="seg-btn' + (listsTab === 'notes' ? ' active' : '') + '" data-tab="notes">📝 notes</button></div>');
     seg.querySelectorAll('.seg-btn').forEach(function (b) {
-      b.addEventListener('click', function () { listsTab = b.dataset.tab; render(); });
+      b.addEventListener('click', function () { listsTab = b.dataset.tab; openNoteId = null; render(); });
     });
     wrap.appendChild(seg);
     wrap.appendChild(listsTab === 'notes' ? notesPanel() : shoppingPanel());
@@ -1393,6 +1415,21 @@
       actions.appendChild(startBtn); actions.appendChild(startY);
     }
     hero.appendChild(actions);
+    if (info && info.last.end >= Cycle.addDays(today, -21)) {
+      var fixWrap = el('<div style="margin-top:10px"><button type="button" class="link-btn">ended on a different day?</button>' +
+        '<div class="search-row" style="display:none;margin-top:8px"><input type="date" min="' + info.last.start + '" max="' + today + '" value="' + info.last.end + '"></div></div>');
+      var fixRow = fixWrap.querySelector('.search-row');
+      fixWrap.querySelector('.link-btn').addEventListener('click', function () {
+        fixRow.style.display = fixRow.style.display === 'none' ? 'flex' : 'none';
+      });
+      fixRow.querySelector('input').addEventListener('change', function (e) {
+        if (!e.target.value) return;
+        Store.setPeriodEnd(e.target.value);
+        toast('updated ✓');
+        render();
+      });
+      hero.appendChild(fixWrap);
+    }
     wrap.appendChild(hero);
 
     // ---- patterns ----
@@ -1421,14 +1458,6 @@
     wrap.appendChild(pat);
 
     wrap.appendChild(periodCalendar(info));
-
-    // ---- phases + evidence ----
-    var about = el('<details class="fold"></details>');
-    about.innerHTML = '<summary>about the phase estimates 🔬</summary><div class="fold-body"><p class="muted small" style="margin-top:0">' +
-      'Phases are estimated from your average cycle length (ovulation is assumed ~14 days before the next period), so they’re a rough guide, not a measurement. ' +
-      'And a 2020 meta-analysis of 78 studies found only trivial differences in exercise performance across cycle phases, with no basis for general advice to change training by phase. ' +
-      'So there’s nothing to reshape in your plan. Just go by how you feel.</p></div>';
-    wrap.appendChild(about);
 
     if (info) {
       var hist = el('<details class="fold"></details>');
@@ -1880,8 +1909,9 @@
     Store.ensureFoodDatabaseSeeded(); // one-time: builds your food list from existing meal history
     Store.syncOngoingPeriod();
     Store.markClean();
+    Store.applyKnownFixes();
     if (!Formulas.targets(Store.state.profile)) { setView('profile'); return; }
-    setView(restoreLastView() || 'fitness');
+    setView(restoreLastView() || 'today');
   }
 
   // cloud copy wins on open — unless you've already changed something on
@@ -1893,8 +1923,9 @@
     Store.replaceState(row.data);
     Store.ensureFoodDatabaseSeeded();
     Store.markClean();
+    Store.applyKnownFixes();
     if (Store.snapshot() === before) return;
-    if (current === 'profile' && Formulas.targets(Store.state.profile)) setView(restoreLastView() || 'fitness');
+    if (current === 'profile' && Formulas.targets(Store.state.profile)) setView(restoreLastView() || 'today');
     else render();
   }
 

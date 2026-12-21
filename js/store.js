@@ -37,7 +37,8 @@ var Store = (function () {
       notes: [],            // {id,title,body,updated}
       meds: [],             // {id,name,dose,slots:[morning|afternoon|evening|bedtime],days:null|[0-6],start}
       medLog: [],           // {date,medId,slot} — one entry per dose taken
-      periodOngoing: null   // {start} while a period is in progress (days auto-fill until it's ended)
+      periodOngoing: null,  // {start} while a period is in progress (days auto-fill until it's ended)
+      fixes: {}             // one-time data corrections already applied
     };
   }
 
@@ -374,6 +375,50 @@ var Store = (function () {
     save();
   }
 
+  // sets the last day of the most recent period: trims days after it, or fills
+  // in days up to it. Works whether or not the period was left "ongoing".
+  function setPeriodEnd(endISO) {
+    var runs = cyclesSummary().periods;
+    var last = runs[0];
+    if (!last || endISO < last.start) return false;
+    state.periodDays = state.periodDays.filter(function (p) { return !(p.date >= last.start && p.date > endISO); });
+    for (var d = last.start; d <= endISO; d = addDaysISO(d, 1)) {
+      if (!state.periodDays.some(function (p) { return p.date === d; })) state.periodDays.push({ date: d, flow: 'medium' });
+    }
+    state.periodDays.sort(function (a, b) { return a.date.localeCompare(b.date); });
+    state.periodOngoing = null;
+    save();
+    return true;
+  }
+
+  // one-time corrections the user asked for. Each runs once (flag in state.fixes).
+  function applyKnownFixes() {
+    if (!state.fixes) state.fixes = {};
+    var changed = false;
+    // "my period ended on Dec 18, 2026"
+    if (!state.fixes.periodEnd20261218) {
+      var END = '2026-12-18';
+      var og = state.periodOngoing;
+      var runs = cyclesSummary().periods;
+      var last = runs[0];
+      var start = og ? og.start : (last && last.start <= END && last.start >= addDaysISO(END, -10) ? last.start : null);
+      if (start && start <= END) {
+        if (og) { state.periodOngoing = null; }
+        // make sure the run beginning at `start` exists, then end it on the 18th
+        for (var d = start; d <= END; d = addDaysISO(d, 1)) {
+          if (!state.periodDays.some(function (p) { return p.date === d; })) state.periodDays.push({ date: d, flow: 'medium' });
+        }
+        state.periodDays = state.periodDays.filter(function (p) { return !(p.date >= start && p.date > END && p.date <= addDaysISO(start, MAX_PERIOD_DAYS)); });
+        state.periodDays.sort(function (a, b) { return a.date.localeCompare(b.date); });
+        changed = true;
+      }
+      state.fixes.periodEnd20261218 = true;
+      changed = true;
+    }
+    if (changed) save();
+    return changed;
+  }
+
   // ---- meds ---------------------------------------------------------------
   function addMed(m) {
     var med = {
@@ -543,6 +588,8 @@ var Store = (function () {
     deleteNote: deleteNote,
     startPeriod: startPeriod,
     endPeriod: endPeriod,
+    setPeriodEnd: setPeriodEnd,
+    applyKnownFixes: applyKnownFixes,
     syncOngoingPeriod: syncOngoingPeriod,
     addMed: addMed,
     updateMed: updateMed,
