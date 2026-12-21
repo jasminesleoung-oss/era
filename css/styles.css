@@ -560,3 +560,32 @@ button.lineup-check:hover { color: var(--lime); }
 .med-dot.today .med-dot-c { border-color: var(--lime); }
 .today-flag { flex: none; border: 1px solid var(--line); background: transparent; color: var(--muted); font-family: inherit; font-size: 11.5px; font-weight: 800; padding: 4px 9px; border-radius: 999px; cursor: pointer; }
 .today-flag.on { background: rgba(255,225,77,.18); border-color: transparent; color: var(--gold); }
+
+/* today tiles */
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.tile { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 4px; min-height: 132px; padding: 18px; text-align: left; border-radius: var(--radius); border: 1px solid var(--line); background: var(--surface); box-shadow: var(--shadow); color: var(--text); font-family: inherit; cursor: pointer; }
+.tile-num { font-size: 40px; font-weight: 800; letter-spacing: -1.5px; line-height: 1.05; }
+.tile-label { font-size: 14px; font-weight: 700; line-height: 1.25; }
+.tile-sub { font-size: 12px; color: var(--muted); font-weight: 600; line-height: 1.3; }
+.tile-meds { border: 2px dashed var(--lime); background: rgba(198,255,58,.06); }
+.tile-meds.on { border: 2px solid var(--lime); background: var(--lime); color: #12160a; }
+.tile-meds.on .tile-sub { color: rgba(18,22,10,.65); }
+.tile-period .tile-num { color: var(--pink); }
+
+/* section headers + accents (wellness, tiles) */
+.sec-head { display: flex; align-items: center; gap: 10px; margin: 6px 0 -4px; }
+.sec-head.sec-split { margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--line); }
+.sec-ico { width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; font-size: 18px; }
+.sec-head.lime .sec-ico { background: rgba(198,255,58,.16); }
+.sec-head.pink .sec-ico { background: rgba(255,92,168,.18); }
+.sec-head h2 { margin: 0; font-size: 22px; letter-spacing: -.5px; }
+.sec-meta { margin-left: auto; font-size: 12.5px; font-weight: 800; padding: 4px 11px; border-radius: 999px; }
+.sec-head.lime .sec-meta { color: var(--lime); background: rgba(198,255,58,.12); }
+.sec-head.pink .sec-meta { color: var(--pink); background: rgba(255,92,168,.15); }
+.meds-card.accent-lime { border-top: 3px solid var(--lime); }
+.accent-pink > .card:first-child, .accent-pink.card { border-top: 3px solid var(--pink); }
+.tile-eyebrow { font-size: 11.5px; font-weight: 800; letter-spacing: .5px; text-transform: uppercase; margin-bottom: 6px; }
+.tile-meds .tile-eyebrow { color: var(--lime); }
+.tile-meds.on .tile-eyebrow { color: #12160a; }
+.tile-period .tile-eyebrow { color: var(--pink); }
+.tile-period { border-top: 3px solid var(--pink); }

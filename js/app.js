@@ -242,8 +242,8 @@
       '<ul class="results" id="results"></ul>' +
       '<div id="frequentWrap"></div>' +
       '<div class="quick-actions">' +
-        '<button type="button" class="btn small primary" id="pasteBtn">📋 paste from Claude</button>' +
-        '<button type="button" class="btn small" id="newFoodBtn">✍️ log manually</button>' +
+        '<button type="button" class="btn small primary" id="newFoodBtn">✍️ log manually</button>' +
+        '<button type="button" class="btn small" id="pasteBtn">📋 paste from Claude</button>' +
         '<button type="button" class="link-btn" id="pastDayBtn">past day</button>' +
       '</div>' +
       '<div id="pasteWrap" style="display:none;margin-top:6px">' +
@@ -277,15 +277,13 @@
     var formWrap = el('<div id="foodFormWrap" style="display:none;margin-top:6px"></div>');
     formWrap.innerHTML =
       '<h3 id="foodFormTitle" style="margin-top:2px">log manually</h3>' +
+      '<p class="muted small" style="margin:0 0 10px">just a name and calories is enough. Add macros if you know them. It’s saved to your food list for next time.</p>' +
       '<form id="mForm" class="form-grid">' +
       '<label class="wide">name<input name="name" placeholder="e.g. chicken & rice bowl" autocomplete="off" required></label>' +
       '<label>calories<input name="calories" type="number" inputmode="decimal" min="0" required></label>' +
-      '<label>protein (g)<input name="protein" type="number" inputmode="decimal" min="0" placeholder="0"></label>' +
-      '<details class="wide more-macros"><summary>carbs &amp; fat (optional)</summary>' +
-        '<div class="form-grid" style="margin-top:10px">' +
-        '<label>carbs (g)<input name="carbs" type="number" inputmode="decimal" min="0" placeholder="0"></label>' +
-        '<label>fat (g)<input name="fat" type="number" inputmode="decimal" min="0" placeholder="0"></label>' +
-        '</div></details>' +
+      '<label>protein (g)<input name="protein" type="number" inputmode="decimal" min="0" placeholder="optional"></label>' +
+      '<label>carbs (g)<input name="carbs" type="number" inputmode="decimal" min="0" placeholder="optional"></label>' +
+      '<label>fat (g)<input name="fat" type="number" inputmode="decimal" min="0" placeholder="optional"></label>' +
       '<button class="btn primary wide" type="submit">log it</button>' +
       '<button type="button" class="link-btn wide" id="foodFormCancel">cancel</button>' +
       '</form>';
@@ -682,91 +680,97 @@
   // ---- today: the few things worth doing right now ------------------------
   var pendingWorkoutPreset = null;
 
-  // everything that still needs doing today or tomorrow, as one running list
-  function gapItems(t) {
-    var today = Store.todayISO();
-    var items = [];
-    function add(when, ico, html, btn, onClick, onRow) {
-      items.push({ when: when, ico: ico, html: html, btn: btn, onClick: onClick, onRow: onRow });
+  // ---- today: glance (streaks, meds, period countdown) + what's due soon ----
+  function periodTile(info, today) {
+    var tile = el('<button type="button" class="tile tile-period"></button>');
+    var num, label, sub = '';
+    if (!info) {
+      num = '–'; label = 'log a period to see your countdown';
+    } else if (Store.isPeriodDay(today)) {
+      num = 'day ' + info.dayNum; label = 'of your period';
+    } else if (info.status === 'upcoming') {
+      num = String(info.daysTo); label = info.daysTo === 1 ? 'day to next period' : 'days to next period';
+      sub = 'cycle day ' + info.dayNum + ' · ' + info.phaseLabel;
+    } else {
+      num = 'soon'; label = 'period due about now';
+      sub = 'cycle day ' + info.dayNum;
     }
+    tile.innerHTML = '<span class="tile-eyebrow">🩸 period</span><span class="tile-num">' + esc(num) + '</span><span class="tile-label">' + esc(label) + '</span>' +
+      (sub ? '<span class="tile-sub">' + esc(sub) + '</span>' : '');
+    tile.addEventListener('click', function () { setView('wellness'); });
+    return tile;
+  }
 
-    // tasks with a deadline of tomorrow or sooner
+  function medsTile(today) {
+    var done = Store.medsDone(today);
+    var tile = el('<button type="button" class="tile tile-meds' + (done ? ' on' : '') + '">' +
+      '<span class="tile-eyebrow">💊 meds</span>' +
+      '<span class="tile-num">' + (done ? '✓' : '○') + '</span>' +
+      '<span class="tile-label">' + (done ? 'taken today' : 'did you take them?') + '</span>' +
+      '<span class="tile-sub">' + (done ? 'tap to undo' : 'tap to check off') + '</span></button>');
+    tile.addEventListener('click', function () { Store.setDailyMeds(today, !done); render(); });
+    return tile;
+  }
+
+  // deadlines of tomorrow or sooner, plus shopping you flagged as needed today
+  function comingUpCard() {
+    var today = Store.todayISO();
+    var rows = [];
     openTasksSorted().forEach(function (tk) {
       if (!tk.due) return;
       var n = daysFromToday(tk.due);
       if (n > 1) return;
-      add(n < 0 ? 'overdue' : n === 0 ? 'today' : 'tomorrow', '✅',
-        esc(tk.title) + (n < 0 ? ' <span class="muted small">· ' + (n === -1 ? 'yesterday' : (-n) + ' days ago') + '</span>' : ''),
-        'done ✓', function () { Store.toggleTask(tk.id); render(); });
-    });
-
-    if (!Store.medsDone(today)) {
-      add('today', '💊', 'meds', 'took them', function () { Store.setDailyMeds(today, true); render(); });
-    }
-
-    var need = Store.state.shoppingList.filter(function (i) { return !i.done && i.today && i.today <= today; });
-    if (need.length) {
-      add('today', '🛒', 'get today: ' + esc(need.map(function (i) { return i.name; }).join(', ')), null, null, function () { setView('lists'); });
-    }
-
-    if (t) {
-      var meals = Store.mealsOn(today);
-      var proteinLeft = t.protein - sum(meals, function (m) { return num(m.protein); });
-      if (!meals.length) add('today', '🍽️', 'log your meals', null, null, function () { setView('fitness'); });
-      else if (proteinLeft >= 15) add('today', '🍽️', '<strong>' + Math.round(proteinLeft) + 'g</strong> protein to go', null, null, function () { setView('fitness'); });
-    }
-
-    var slots = Plans.fillWeekSlots(Store.workoutsThisWeek());
-    if (!Store.workoutsOn(today).length && !Store.isRestDay(today)) {
-      var next = Plans.suggestNext(slots, Store.workoutsOn(Cycle.addDays(today, -1)));
-      if (next) {
-        add('today', '💪', next.emoji + ' ' + esc(next.label), 'log it', function () { pendingWorkoutPreset = next.preset; setView('fitness'); });
-      }
-    }
-    return items;
-  }
-
-  function gapsCard(t) {
-    var items = gapItems(t);
-    var card = el('<div class="card gaps-card"><h3>what’s open 🧭</h3></div>');
-    if (!items.length) {
-      card.appendChild(el('<p class="shop-empty" style="margin:6px 0 0">all clear ✨ nothing waiting on you today or tomorrow.</p>'));
-      return card;
-    }
-    [['overdue', 'overdue'], ['today', 'today'], ['tomorrow', 'tomorrow']].forEach(function (g) {
-      var mine = items.filter(function (x) { return x.when === g[0]; });
-      if (!mine.length) return;
-      card.appendChild(el('<div class="gap-label ' + g[0] + '">' + g[1] + '</div>'));
-      mine.forEach(function (x) {
-        var r = el('<div class="today-row"><span class="today-ico">' + x.ico + '</span><div class="today-txt">' + x.html + '</div></div>');
-        if (x.btn) {
-          var b = el('<button type="button" class="chip">' + x.btn + '</button>');
-          b.addEventListener('click', function (e) { e.stopPropagation(); x.onClick(); });
-          r.appendChild(b);
-        }
-        if (x.onRow) { r.classList.add('tappable'); r.addEventListener('click', x.onRow); }
-        card.appendChild(r);
+      rows.push({
+        title: esc(tk.title), icon: '',
+        pill: n < 0 ? { cls: 'over', label: 'overdue' } : n === 0 ? { cls: 'today', label: 'today' } : { cls: 'soon', label: 'tomorrow' },
+        done: function () { Store.toggleTask(tk.id); render(); }
       });
     });
+    Store.state.shoppingList.filter(function (i) { return !i.done && i.today && i.today <= today; }).forEach(function (it) {
+      rows.push({
+        title: '🛒 ' + esc(it.name), icon: '',
+        pill: { cls: 'today', label: 'pick up today' },
+        done: function () { Store.toggleShopItem(it.id); render(); }
+      });
+    });
+
+    var card = el('<div class="card"></div>');
+    var head = el('<div class="shop-head"><h3>coming up</h3>' +
+      (rows.length ? '<span class="shop-count' + (rows.some(function (r) { return r.pill.cls === 'over'; }) ? ' flag' : '') + '">' + rows.length + '</span>' : '') + '</div>');
+    card.appendChild(head);
+    if (!rows.length) {
+      card.appendChild(el('<p class="shop-empty" style="margin:4px 0 2px">nothing due today or tomorrow ✨</p>'));
+      return card;
+    }
+    var ul = el('<ul class="shop-list" style="margin-top:4px"></ul>');
+    rows.slice(0, 6).forEach(function (r) {
+      var li = el('<li class="task-item ' + r.pill.cls + '"><button class="shop-check" aria-label="mark done"></button>' +
+        '<span class="task-main"><span class="shop-name">' + r.title + '</span><span class="due-pill ' + r.pill.cls + '">' + r.pill.label + '</span></span></li>');
+      li.querySelector('.shop-check').addEventListener('click', r.done);
+      ul.appendChild(li);
+    });
+    card.appendChild(ul);
+    if (rows.length > 6) {
+      var more = el('<button class="link-btn" style="margin-top:8px">+' + (rows.length - 6) + ' more on your lists</button>');
+      more.addEventListener('click', function () { setView('lists'); });
+      card.appendChild(more);
+    }
     return card;
   }
 
   views.today = function () {
-    var t = Formulas.targets(Store.state.profile);
     var today = Store.todayISO();
     var firstName = (Store.state.profile.name || '').trim().split(/\s+/)[0];
-    var sub = [prettyDate(today)];
     var info = Cycle.analyze(Store.cyclesSummary(), today, Store.isPeriodDay(today));
-    if (info) {
-      sub.push((Store.isPeriodDay(today) ? 'period day ' : 'day ') + info.dayNum);
-      if (info.status === 'upcoming') sub.push('period in ~' + info.daysTo + 'd');
-      else if (info.status === 'due' || info.status === 'late') sub.push('period due about now');
-    }
     var wrap = el('<section class="stack"></section>');
     wrap.appendChild(el('<div class="hello"><h1>' + (firstName ? 'hey ' + esc(firstName) : 'hey bestie') +
-      ' 💅</h1><p class="muted">' + esc(sub.join(' · ')) + '</p></div>'));
+      ' 💅</h1><p class="muted">' + esc(prettyDate(today)) + '</p></div>'));
     wrap.appendChild(streakCard());
-    wrap.appendChild(gapsCard(t));
+    var tiles = el('<div class="tiles"></div>');
+    tiles.appendChild(medsTile(today));
+    tiles.appendChild(periodTile(info, today));
+    wrap.appendChild(tiles);
+    wrap.appendChild(comingUpCard());
     return wrap;
   };
 
@@ -1557,13 +1561,17 @@
   }
 
   // ---- meds -----------------------------------------------------------------
+  // labelled section divider so each part of a page says what it is
+  function sectionHead(icon, title, color, meta) {
+    return el('<div class="sec-head ' + color + '"><span class="sec-ico">' + icon + '</span><h2>' + esc(title) + '</h2>' +
+      (meta ? '<span class="sec-meta">' + esc(meta) + '</span>' : '') + '</div>');
+  }
+
   function medsCard() {
     var today = Store.todayISO();
     var done = Store.medsDone(today);
     var streak = Store.medStreak();
-    var card = el('<div class="card meds-card"></div>');
-    card.appendChild(el('<div class="shop-head"><h3>meds 💊</h3>' +
-      (streak ? '<span class="shop-count">🔥 ' + plural(streak, 'day') + '</span>' : '') + '</div>'));
+    var card = el('<div class="card meds-card accent-lime"></div>');
     var big = el('<button type="button" class="med-big' + (done ? ' on' : '') + '">' +
       (done ? '✓ taken today' : 'did you take your meds today?<small>tap when you have</small>') + '</button>');
     big.addEventListener('click', function () { Store.setDailyMeds(today, !done); render(); });
@@ -1591,9 +1599,17 @@
     var info = Cycle.analyze(Store.cyclesSummary(), today, Store.isPeriodDay(today));
     var wrap = el('<section class="stack"></section>');
     wrap.appendChild(el('<div class="hello"><h1>wellness 🌿</h1><p class="muted">' +
-      esc(info ? (Store.isPeriodDay(today) ? 'period day ' : 'cycle day ') + info.dayNum : 'meds + period') + '</p></div>'));
+      'meds and period, in one place</p></div>'));
+    var streak = Store.medStreak();
+    wrap.appendChild(sectionHead('💊', 'meds', 'lime', streak ? '🔥 ' + plural(streak, 'day') + ' streak' : ''));
     wrap.appendChild(medsCard());
-    wrap.appendChild(periodPanel(info));
+    var periodMeta = info ? (Store.isPeriodDay(today) ? 'period day ' : 'cycle day ') + info.dayNum : '';
+    var ph = sectionHead('🩸', 'period', 'pink', periodMeta);
+    ph.classList.add('sec-split');
+    wrap.appendChild(ph);
+    var pp = periodPanel(info);
+    pp.classList.add('accent-pink');
+    wrap.appendChild(pp);
     return wrap;
   };
 
