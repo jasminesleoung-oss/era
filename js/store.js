@@ -34,7 +34,10 @@ var Store = (function () {
       exercises: [],       // {id,name,entries:[{id,date,text}]} — per-exercise progress log
       shoppingList: [],     // {id,name,done}
       shopHistory: [],      // names you've added before, newest first — quick re-add chips
-      notes: []             // {id,title,body,updated}
+      notes: [],            // {id,title,body,updated}
+      meds: [],             // {id,name,dose,slots:[morning|afternoon|evening|bedtime],days:null|[0-6],start}
+      medLog: [],           // {date,medId,slot} — one entry per dose taken
+      periodOngoing: null   // {start} while a period is in progress (days auto-fill until it's ended)
     };
   }
 
@@ -331,6 +334,118 @@ var Store = (function () {
     save();
   }
 
+  // ---- ongoing period: "started" fills each day until "ended" ---------------
+  var MAX_PERIOD_DAYS = 10;
+  function addDaysISO(iso, n) {
+    var d = new Date(iso + 'T00:00:00');
+    d.setDate(d.getDate() + n);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function startPeriod(startISO) {
+    state.periodOngoing = { start: startISO || todayISO() };
+    syncOngoingPeriod(true);
+  }
+  // fills every day from start through today; auto-ends after MAX_PERIOD_DAYS
+  function syncOngoingPeriod(force) {
+    var og = state.periodOngoing;
+    if (!og) return;
+    var today = todayISO();
+    var changed = !!force;
+    var capEnd = addDaysISO(og.start, MAX_PERIOD_DAYS - 1);
+    var through = today < capEnd ? today : capEnd;
+    for (var d = og.start; d <= through; d = addDaysISO(d, 1)) {
+      if (!state.periodDays.some(function (p) { return p.date === d; })) {
+        state.periodDays.push({ date: d, flow: 'medium' });
+        changed = true;
+      }
+    }
+    if (today > capEnd) { state.periodOngoing = null; changed = true; }
+    if (changed) {
+      state.periodDays.sort(function (a, b) { return a.date.localeCompare(b.date); });
+      save();
+    }
+  }
+  // last day of the period; anything after it in the ongoing run is removed
+  function endPeriod(endISO) {
+    var og = state.periodOngoing;
+    if (!og) return;
+    state.periodDays = state.periodDays.filter(function (p) { return !(p.date >= og.start && p.date > endISO); });
+    state.periodOngoing = null;
+    save();
+  }
+
+  // ---- meds ---------------------------------------------------------------
+  function addMed(m) {
+    var med = {
+      id: uid(), name: m.name, dose: m.dose || '',
+      slots: m.slots && m.slots.length ? m.slots : ['morning'],
+      days: m.days && m.days.length && m.days.length < 7 ? m.days : null,
+      start: m.start || todayISO()
+    };
+    state.meds.push(med);
+    save();
+    return med.id;
+  }
+  function updateMed(id, patch) {
+    var m = state.meds.find(function (x) { return x.id === id; });
+    if (!m) return;
+    Object.assign(m, patch);
+    if (patch.days !== undefined) m.days = patch.days && patch.days.length && patch.days.length < 7 ? patch.days : null;
+    save();
+  }
+  function deleteMed(id) {
+    state.meds = state.meds.filter(function (m) { return m.id !== id; });
+    state.medLog = state.medLog.filter(function (l) { return l.medId !== id; });
+    save();
+  }
+  function doseTaken(medId, slot, date) {
+    return state.medLog.some(function (l) { return l.medId === medId && l.slot === slot && l.date === date; });
+  }
+  function toggleDose(medId, slot, date) {
+    var i = state.medLog.findIndex(function (l) { return l.medId === medId && l.slot === slot && l.date === date; });
+    if (i !== -1) state.medLog.splice(i, 1);
+    else state.medLog.push({ date: date, medId: medId, slot: slot });
+    save();
+    return i === -1;
+  }
+  // doses scheduled for a date: [{med, slot, taken}]
+  function dosesDue(date, onlyMedId) {
+    var dow = new Date(date + 'T00:00:00').getDay();
+    var out = [];
+    state.meds.forEach(function (m) {
+      if (onlyMedId && m.id !== onlyMedId) return;
+      if (date < m.start) return;
+      if (m.days && m.days.indexOf(dow) === -1) return;
+      m.slots.forEach(function (slot) { out.push({ med: m, slot: slot, taken: doseTaken(m.id, slot, date) }); });
+    });
+    return out;
+  }
+  // consecutive days (ending today) where every scheduled dose was taken.
+  // Days with nothing scheduled are skipped, and today not being done yet
+  // isn't a break — it's just not over.
+  function medStreak(onlyMedId) {
+    var today = todayISO();
+    var streak = 0;
+    for (var i = 0; i < 400; i++) {
+      var date = addDaysISO(today, -i);
+      var due = dosesDue(date, onlyMedId);
+      if (!due.length) continue;
+      var complete = due.every(function (d) { return d.taken; });
+      if (complete) streak++;
+      else if (i === 0) continue;
+      else break;
+    }
+    return streak;
+  }
+  // share of scheduled doses taken over the last n days (today excluded unless finished)
+  function medAdherence(days) {
+    var today = todayISO(), due = 0, taken = 0;
+    for (var i = 0; i < days; i++) {
+      dosesDue(addDaysISO(today, -i)).forEach(function (d) { due++; if (d.taken) taken++; });
+    }
+    return { due: due, taken: taken, pct: due ? Math.round((taken / due) * 100) : null };
+  }
+
   // ---- profile --------------------------------------------------------
   function setProfile(p) {
     state.profile = Object.assign({}, state.profile, p);
@@ -425,6 +540,17 @@ var Store = (function () {
     clearDoneShopItems: clearDoneShopItems,
     addNote: addNote,
     updateNote: updateNote,
-    deleteNote: deleteNote
+    deleteNote: deleteNote,
+    startPeriod: startPeriod,
+    endPeriod: endPeriod,
+    syncOngoingPeriod: syncOngoingPeriod,
+    addMed: addMed,
+    updateMed: updateMed,
+    deleteMed: deleteMed,
+    toggleDose: toggleDose,
+    doseTaken: doseTaken,
+    dosesDue: dosesDue,
+    medStreak: medStreak,
+    medAdherence: medAdherence
   };
 })();

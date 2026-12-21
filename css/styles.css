@@ -416,3 +416,68 @@ button.lineup-check:hover { color: var(--lime); }
   .target-row { grid-template-columns: 1fr 1fr; }
   h1 { font-size: 26px; }
 }
+
+/* today card */
+.today-card h3 { margin-bottom: 6px; }
+.today-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.today-row:first-of-type { border-top: none; }
+.today-row.tappable { cursor: pointer; }
+.today-ico { flex: none; width: 26px; text-align: center; font-size: 18px; }
+.today-txt { flex: 1; min-width: 150px; font-size: 14px; }
+.chip.on { border-color: var(--lime); background: rgba(198,255,58,.14); color: var(--lime); }
+.paste-preview { margin-top: 4px; }
+
+/* period tracker */
+.cycle-hero { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 14px; }
+.cycle-day { font-size: 34px; font-weight: 800; letter-spacing: -1px; line-height: 1.05; }
+.cycle-bar { position: relative; display: flex; gap: 3px; height: 14px; border-radius: 999px; }
+.cycle-seg { border-radius: 999px; min-width: 6px; opacity: .85; }
+.cycle-seg.period { background: var(--pink, #ff5c9d); }
+.cycle-seg.follicular { background: #6c8a3a; }
+.cycle-seg.ovulation { background: var(--gold, #ffe14d); }
+.cycle-seg.luteal { background: #7c5cff; }
+.cycle-marker {
+  position: absolute; top: -5px; width: 4px; height: 24px; border-radius: 3px; background: #fff;
+  transform: translateX(-50%); box-shadow: 0 0 8px rgba(255,255,255,.8);
+}
+.cycle-legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; }
+.cycle-legend .k::before { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
+.cycle-legend .k.period::before { background: var(--pink, #ff5c9d); }
+.cycle-legend .k.follicular::before { background: #6c8a3a; }
+.cycle-legend .k.ovulation::before { background: var(--gold, #ffe14d); }
+.cycle-legend .k.luteal::before { background: #7c5cff; }
+.cycle-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.cycle-actions .btn { flex: 1 1 auto; }
+.cycle-bars { position: relative; display: flex; align-items: flex-end; gap: 8px; height: 130px; padding-top: 6px; margin-top: 4px; }
+.cycle-bar-col { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; max-width: 48px; }
+.cycle-bar-val { font-size: 11px; font-weight: 800; }
+.cycle-bar-fill { width: 100%; border-radius: 6px 6px 2px 2px; background: linear-gradient(180deg, var(--lime-bright), var(--lime-dim)); }
+.cycle-avg-line { position: absolute; left: 0; right: 0; border-top: 2px dashed rgba(255,255,255,.7); z-index: 2; pointer-events: none; }
+.cycle-avg-line span { position: absolute; right: 0; top: -17px; font-size: 10.5px; font-weight: 800; color: #fff; background: rgba(0,0,0,.4); padding: 1px 6px; border-radius: 6px; }
+
+/* calendar */
+.cal-nav { display: flex; align-items: center; gap: 4px; }
+.cal-title { font-size: 13px; font-weight: 700; min-width: 112px; text-align: center; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; max-width: 420px; margin: 0 auto; }
+.cal-dow { text-align: center; font-size: 11px; font-weight: 800; color: var(--muted); padding-bottom: 2px; }
+.cal-day {
+  aspect-ratio: 1; border-radius: 50%; border: 1px solid transparent; background: var(--surface-2);
+  color: var(--text); font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer; padding: 0;
+}
+.cal-day:disabled { opacity: .3; cursor: default; }
+.cal-day.period { background: var(--pink, #ff5c9d); color: #fff; font-weight: 800; }
+.cal-day.expected { border: 1.5px dashed var(--pink, #ff5c9d); background: transparent; }
+.cal-day.today { box-shadow: 0 0 0 2px var(--lime); }
+.cal-key.period { color: var(--pink, #ff5c9d); }
+.cal-key.expected { color: var(--pink, #ff5c9d); }
+
+/* meds */
+.med-week-row { display: grid; grid-template-columns: minmax(70px, 1.3fr) repeat(7, 1fr); gap: 5px; align-items: center; margin-top: 6px; }
+.med-week-head span { text-align: center; font-size: 11px; font-weight: 800; color: var(--muted); }
+.med-week-name { font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.med-cell { height: 30px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); font-family: inherit; font-size: 13px; font-weight: 800; cursor: pointer; padding: 0; }
+.med-cell.full { background: var(--lime); border-color: var(--lime); color: #12160a; }
+.med-cell.part { color: var(--gold, #ffe14d); border-color: var(--gold, #ffe14d); }
+.med-cell.miss { color: var(--pink, #ff5c9d); }
+.med-cell.none { opacity: .35; cursor: default; }
+.med-cell.pending { border-color: var(--lime); color: var(--lime); }

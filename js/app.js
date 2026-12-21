@@ -92,6 +92,7 @@
   function restoreLastView() {
     try {
       var name = localStorage.getItem(LAST_VIEW_KEY);
+      if (name === 'tracker') name = 'wellness';
       if (name && views[name]) return name;
     } catch (e) { /* ignore */ }
     return null;
@@ -119,6 +120,7 @@
 
   var WORKOUT_TYPES = [
     'Strength (Full-body)', 'Strength (Upper+Core)', 'Strength (Lower-body)',
+    'Strength (Push)', 'Strength (Pull)', 'Strength (Legs)',
     'F45 – Resistance', 'F45 – Cardio', 'Running/Spin', 'Cardio', 'HIIT',
     'Yoga/Mobility', 'Sport', 'Walk', 'Other'
   ];
@@ -170,12 +172,12 @@
       .slice(0, limit);
   }
 
-  function logFoodEntry(f) {
+  function logFoodEntry(f, quiet) {
     Store.addMeal({
       name: f.name, calories: num(f.calories), protein: num(f.protein),
       carbs: num(f.carbs), fat: num(f.fat), date: foodDate()
     });
-    toast(foodDate() === Store.todayISO() ? pickRandom(FOOD_LOGGED_MSGS) : 'backfilled ✨ streaks updated');
+    if (!quiet) toast(foodDate() === Store.todayISO() ? pickRandom(FOOD_LOGGED_MSGS) : 'backfilled ✨ streaks updated');
   }
 
   // keeps whatever's typed if the app gets backgrounded and reloaded
@@ -239,8 +241,14 @@
       '<ul class="results" id="results"></ul>' +
       '<div id="frequentWrap"></div>' +
       '<div class="quick-actions">' +
+        '<button type="button" class="btn small primary" id="pasteBtn">📋 paste from Claude</button>' +
         '<button type="button" class="btn small" id="newFoodBtn">+ new food</button>' +
-        '<button type="button" class="link-btn" id="pastDayBtn">log a past day</button>' +
+        '<button type="button" class="link-btn" id="pastDayBtn">past day</button>' +
+      '</div>' +
+      '<div id="pasteWrap" style="display:none;margin-top:6px">' +
+        '<textarea id="pasteBox" class="note-body" style="min-height:76px" placeholder="paste Claude’s nutrition answer here…"></textarea>' +
+        '<div id="pastePreview"></div>' +
+        '<button type="button" class="link-btn" id="pasteTip" style="margin-top:8px">copy a prompt so Claude’s answers paste perfectly</button>' +
       '</div>' +
       '<div class="search-row" id="pastDayRow" style="display:none"><input type="date" id="pastDayInput" max="' + today + '" value="' + date + '"></div>';
     card.appendChild(quick);
@@ -340,6 +348,110 @@
       }
     }
     searchInput.addEventListener('input', runSearch);
+
+    // ---- paste Claude's nutrition answer → review → log ----
+    var pasteWrap = quick.querySelector('#pasteWrap');
+    var pasteBox = quick.querySelector('#pasteBox');
+    var pastePreview = quick.querySelector('#pastePreview');
+
+    function renderPaste() {
+      pastePreview.innerHTML = '';
+      var text = pasteBox.value;
+      if (!text.trim()) return;
+      var res = Parse.nutrition(text);
+      if (!res.ok) {
+        pastePreview.appendChild(el('<p class="muted small" style="margin:10px 0 0">couldn’t find calories in that. It needs numbers like “520 kcal, 42g protein”. You can also use + new food.</p>'));
+        return;
+      }
+      var items = res.items.slice();
+      if (!items.length && res.total) items = [res.total];
+      var mode = items.length > 1 ? 'items' : 'single';
+      var mealName = '';
+      var box = el('<div class="paste-preview"></div>');
+      pastePreview.appendChild(box);
+
+      function totals() { return items.length === 1 ? items[0] : (res.total || Parse.sumOf(items)); }
+
+      function draw() {
+        box.innerHTML = '';
+        if (!items.length) { pastePreview.innerHTML = ''; return; }
+        if (items.length > 1) {
+          var seg = el('<div class="seg" style="margin:12px 0 10px"><button type="button" class="seg-btn' + (mode === 'items' ? ' active' : '') + '" data-m="items">log ' + items.length + ' items</button>' +
+            '<button type="button" class="seg-btn' + (mode === 'meal' ? ' active' : '') + '" data-m="meal">log as one meal</button></div>');
+          seg.querySelectorAll('.seg-btn').forEach(function (b) {
+            b.addEventListener('click', function () { mode = b.dataset.m; draw(); });
+          });
+          box.appendChild(seg);
+        } else {
+          box.appendChild(el('<div class="quick-label">found this:</div>'));
+        }
+        var ul = el('<ul class="entry-list"></ul>');
+        items.forEach(function (it, idx) {
+          var li = el('<li><span class="entry-main">' + (it.name ? esc(it.name) : '<span class="muted">unnamed</span>') + ' · ' + it.calories +
+            ' kcal · ' + it.protein + 'g P · ' + it.carbs + 'g C · ' + it.fat + 'g F</span>' +
+            (items.length > 1 ? '<button class="icon-btn" title="remove">✕</button>' : '') + '</li>');
+          var rm = li.querySelector('[title=remove]');
+          if (rm) rm.addEventListener('click', function () { items.splice(idx, 1); if (items.length < 2) mode = 'single'; draw(); });
+          ul.appendChild(li);
+        });
+        box.appendChild(ul);
+
+        var needsName = (items.length === 1 && !items[0].name) || (items.length > 1 && mode === 'meal');
+        var nameInput = null;
+        if (needsName) {
+          if (items.length > 1) {
+            var t = totals();
+            box.appendChild(el('<p class="muted small" style="margin:10px 0 0">one entry: ' + t.calories + ' kcal · ' + t.protein + 'g P · ' + t.carbs + 'g C · ' + t.fat + 'g F</p>'));
+          }
+          nameInput = el('<input class="note-title" style="margin-top:10px" placeholder="name this meal" autocomplete="off">');
+          nameInput.value = mealName;
+          nameInput.addEventListener('input', function () { mealName = nameInput.value; });
+          box.appendChild(nameInput);
+        }
+        var go = el('<button type="button" class="btn primary wide" style="margin-top:10px">' +
+          (items.length > 1 ? (mode === 'meal' ? 'log as one meal' : 'log all ' + items.length) : 'log it') + '</button>');
+        go.addEventListener('click', function () {
+          var toLog;
+          if (items.length === 1 || mode === 'meal') {
+            var base = totals();
+            var nm = (items.length === 1 && items[0].name) ? items[0].name : mealName.trim();
+            if (!nm) { toast('give it a name first 😌'); if (nameInput) nameInput.focus(); return; }
+            toLog = [{ name: nm, calories: base.calories, protein: base.protein, carbs: base.carbs, fat: base.fat }];
+          } else toLog = items;
+          toLog.forEach(function (f) { logFoodEntry(f, true); });
+          toast(toLog.length > 1 ? 'logged ' + toLog.length + ' items ✨' : (foodDate() === today ? pickRandom(FOOD_LOGGED_MSGS) : 'backfilled ✨ streaks updated'));
+          render();
+        });
+        box.appendChild(go);
+        if (items.length === 1) {
+          var edit = el('<button type="button" class="link-btn wide" style="margin-top:8px;display:block">edit details first</button>');
+          edit.addEventListener('click', function () {
+            pasteWrap.style.display = 'none';
+            openForm(items[0], false);
+          });
+          box.appendChild(edit);
+        }
+      }
+      draw();
+    }
+    pasteBox.addEventListener('input', renderPaste);
+    quick.querySelector('#pasteBtn').addEventListener('click', function () {
+      var opening = pasteWrap.style.display === 'none';
+      pasteWrap.style.display = opening ? 'block' : 'none';
+      if (!opening) return;
+      if (navigator.clipboard && navigator.clipboard.readText) {
+        navigator.clipboard.readText().then(function (txt) {
+          if (txt && txt.trim()) { pasteBox.value = txt; renderPaste(); } else pasteBox.focus();
+        }).catch(function () { pasteBox.focus(); });
+      } else pasteBox.focus();
+    });
+    quick.querySelector('#pasteTip').addEventListener('click', function () {
+      var prompt = 'Whenever I tell you what I ate, give me the nutrition and end your answer with one line per food in exactly this format, plus a Total line if there’s more than one: Food name — 520 kcal | 42g protein | 50g carbs | 14g fat';
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(prompt).then(function () { toast('copied. Paste it into Claude once (or save it in your Claude instructions) ✨'); })
+          .catch(function () { toast('couldn’t copy on this browser'); });
+      } else toast('couldn’t copy on this browser');
+    });
 
     mForm.addEventListener('submit', function (ev) {
       ev.preventDefault();
@@ -443,7 +555,8 @@
   // ---- fit check: 3 strength + 2 cardio a week, any order, 2 rest days ----
   function fitCard() {
     var today = Store.todayISO();
-    var slots = Plans.fillWeekSlots(Store.workoutsThisWeek());
+    var split = Store.state.profile.split === 'ppl' ? 'ppl' : 'ulf';
+    var slots = Plans.fillWeekSlots(Store.workoutsThisWeek(), split);
     var core = slots.filter(function (s) { return !s.optional; });
     var doneCount = core.filter(function (s) { return s.workout; }).length;
     var restTaken = Store.restDaysTakenThisWeek();
@@ -456,6 +569,14 @@
       ' this week · 3 strength + 2 cardio, any order 🎲</p>'));
     card.appendChild(el('<div class="bar" style="margin:8px 0 12px"><div class="bar-fill" style="width:' +
       Math.round((doneCount / core.length) * 100) + '%"></div></div>'));
+
+    var splitSeg = el('<div class="seg" style="margin-bottom:10px">' + Object.keys(Plans.SPLITS).map(function (k) {
+      return '<button type="button" class="seg-btn' + (k === split ? ' active' : '') + '" data-split="' + k + '">' + esc(Plans.SPLITS[k].label) + '</button>';
+    }).join('') + '</div>');
+    splitSeg.querySelectorAll('.seg-btn').forEach(function (b) {
+      b.addEventListener('click', function () { Store.setProfile({ split: b.dataset.split }); render(); });
+    });
+    card.appendChild(splitSeg);
 
     var list = el('<ul class="mini-list lineup-list"></ul>');
     slots.forEach(function (slot) {
@@ -492,9 +613,10 @@
       '<li><strong>3 strength + 2 cardio.</strong> ACSM’s baseline is 2–3 strength days a week (about 48 hours before training the same muscles again) plus regular cardio. Your walks count toward the weekly activity total too.</li>' +
       '<li><strong>Only 2 cardio days.</strong> Research on combining lifting and cardio finds 3+ endurance sessions a week can blunt strength gains, while 2 mostly doesn’t. So: one easy zone-2 day, one interval day.</li>' +
       '<li><strong>Space it out.</strong> Keep a day between strength sessions, skip intervals the day before lower body, and if you do two things in one day, lift first.</li>' +
+      '<li><strong>Push/pull/legs vs upper/lower/full:</strong> with only 3 strength days, upper/lower/full hits most muscles about twice a week, which is what the research on training frequency leans toward (a 2016 meta-analysis found twice a week beat once; a 2018 one found little difference when total sets match). PPL really shines run 6 days a week, but with 3 it’s still a solid plan, and a great one if you’re training with someone who does it. Pick the one you’ll stick to; you can flip the switch above anytime.</li>' +
       '<li><strong>A week that works:</strong> mon lower · tue zone-2 · wed rest · thu upper + core · fri intervals · sat full-body · sun rest. Shuffle freely.</li>' +
       '<li><strong>Missed one?</strong> Skip it. No make-ups, no doubling up. Showing up most weeks beats catching up.</li>' +
-      '</ul><p class="muted small" style="margin-top:10px">based on ACSM position stands + NSCA’s review of concurrent training.</p></div>';
+      '</ul><p class="muted small" style="margin-top:10px">based on ACSM position stands, NSCA’s review of concurrent training, and Schoenfeld’s training-frequency meta-analyses.</p></div>';
     card.appendChild(why);
 
     card.appendChild(el('<button class="link-btn" id="openExercises" style="margin-top:12px">📈 track your exercise numbers</button>'));
@@ -568,6 +690,97 @@
     return card;
   }
 
+  // ---- today: the few things worth doing right now ------------------------
+  function todayCard(t) {
+    var today = Store.todayISO();
+    var rows = [];
+    function row(ico, textHTML, btnLabel, onClick, onRow) {
+      var r = el('<div class="today-row"><span class="today-ico">' + ico + '</span><div class="today-txt">' + textHTML + '</div></div>');
+      if (btnLabel) {
+        var b = el('<button type="button" class="chip">' + btnLabel + '</button>');
+        b.addEventListener('click', function (e) { e.stopPropagation(); onClick(); });
+        r.appendChild(b);
+      }
+      if (onRow) { r.classList.add('tappable'); r.addEventListener('click', onRow); }
+      rows.push(r);
+      return r;
+    }
+
+    // meds
+    var due = Store.dosesDue(today);
+    if (due.length) {
+      var pending = due.filter(function (d) { return !d.taken; });
+      if (!pending.length) {
+        row('💊', 'meds: all taken ✓', null, null, function () { goWellness('meds'); });
+      } else {
+        pending.slice(0, 4).forEach(function (d) {
+          row('💊', slotInfo(d.slot).emoji + ' ' + esc(d.med.name) + (d.med.dose ? ' <span class="muted">· ' + esc(d.med.dose) + '</span>' : ''),
+            'taken ✓', function () { Store.toggleDose(d.med.id, d.slot, today); render(); });
+        });
+        if (pending.length > 4) row('💊', '+' + (pending.length - 4) + ' more', null, null, function () { goWellness('meds'); });
+      }
+    }
+
+    // cycle
+    var info = Cycle.analyze(Store.cyclesSummary(), today, Store.isPeriodDay(today));
+    if (info) {
+      var txt = (Store.isPeriodDay(today) ? 'period day ' : 'cycle day ') + info.dayNum + ' · ' + esc(info.phaseLabel);
+      if (info.status === 'upcoming') txt += ' · next period in ~' + info.daysTo + ' days';
+      else if (info.status === 'due') txt += ' · period due about now';
+      row('🌙', txt, null, null, function () { goWellness('period'); });
+    }
+
+    // workout
+    var split = Store.state.profile.split === 'ppl' ? 'ppl' : 'ulf';
+    var todaysWorkouts = Store.workoutsOn(today);
+    var slots = Plans.fillWeekSlots(Store.workoutsThisWeek(), split);
+    if (todaysWorkouts.length) {
+      row('💪', 'moved today: ' + esc(todaysWorkouts[0].name || todaysWorkouts[0].type) + ' ✓');
+    } else if (Store.isRestDay(today)) {
+      row('😴', 'rest day. Enjoy it, it’s part of the plan.');
+    } else {
+      var next = Plans.suggestNext(slots, Store.workoutsOn(Cycle.addDays(today, -1)));
+      if (!next) row('🎉', 'this week’s lineup is done. Anything else is a bonus.');
+      else row('💪', 'next up: ' + next.emoji + ' ' + esc(next.label), 'log it', function () {
+        var b = viewEl.querySelector('.lineup-add[data-preset="' + next.preset + '"]') || viewEl.querySelector('#toggleWorkoutForm');
+        if (b) b.click();
+      });
+    }
+
+    // protein ideas from your own list
+    if (t) {
+      var meals = Store.mealsOn(today);
+      var proteinLeft = t.protein - sum(meals, function (m) { return num(m.protein); });
+      if (proteinLeft >= 15) {
+        var ideas = frequentFoods(20).filter(function (f) { return num(f.protein) >= 8 && num(f.calories) > 0; })
+          .sort(function (a, b) { return (num(b.protein) / num(b.calories)) - (num(a.protein) / num(a.calories)); }).slice(0, 3);
+        var r = row('🍽️', meals.length ? '<strong>' + Math.round(proteinLeft) + 'g</strong> protein to go' : 'nothing logged yet');
+        if (ideas.length) {
+          var chips = el('<div class="recent-chips" style="margin:8px 0 0"></div>');
+          ideas.forEach(function (f) {
+            var c = el('<button type="button" class="chip">' + esc(f.name) + ' <span class="chip-cal">+' + num(f.protein) + 'g</span></button>');
+            c.addEventListener('click', function (e) { e.stopPropagation(); logFoodEntry(f); render(); });
+            chips.appendChild(c);
+          });
+          r.querySelector('.today-txt').appendChild(chips);
+        }
+      } else if (meals.length) {
+        row('🍽️', 'protein: on track ✓');
+      }
+    }
+
+    // shopping
+    var openItems = Store.state.shoppingList.filter(function (i) { return !i.done; }).length;
+    if (openItems) {
+      row('🛒', plural(openItems, 'thing') + ' on your shopping list', null, null, function () { listsTab = 'shopping'; setView('lists'); });
+    }
+
+    if (!rows.length) return null;
+    var card = el('<div class="card today-card"><h3>today ✨</h3></div>');
+    rows.forEach(function (r) { card.appendChild(r); });
+    return card;
+  }
+
   views.fitness = function () {
     editingWorkoutId = null;
     editingMealId = null;
@@ -581,6 +794,8 @@
       ' 💅</h1><p class="muted">' + prettyDate(today) + ' · let’s get it ✨</p></div>'
     ));
 
+    var todayEl = todayCard(t);
+    if (todayEl) wrap.appendChild(todayEl);
     wrap.appendChild(streakCard());
 
     if (!t) {
@@ -753,6 +968,7 @@
     c.innerHTML = '<h3>streak check 🔥</h3><div class="streak-split">' +
       block(streaks.fuel, 'fuel day') +
       block(streaks.fit, 'fit day') +
+      (Store.state.meds.length ? block(Store.medStreak(), 'med day') : '') +
       '</div>';
     return c;
   }
@@ -1034,133 +1250,204 @@
     return wrap;
   };
 
-  // ==== TRACKER (cycle tracker) ===========================================
-  function daysBetween(aISO, bISO) {
-    return Math.round((new Date(bISO + 'T00:00:00') - new Date(aISO + 'T00:00:00')) / 86400000);
-  }
-  function addDaysISO(iso, n) {
-    var d = new Date(iso + 'T00:00:00');
-    d.setDate(d.getDate() + n);
-    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  // ==== WELLNESS (period + meds) ==========================================
+  var WELLNESS_TAB_KEY = 'era:wellnessTab';
+  var wellnessTab = (function () {
+    try { return localStorage.getItem(WELLNESS_TAB_KEY) === 'meds' ? 'meds' : 'period'; } catch (e) { return 'period'; }
+  })();
+  function goWellness(tab) {
+    wellnessTab = tab;
+    try { localStorage.setItem(WELLNESS_TAB_KEY, tab); } catch (e) { /* ignore */ }
+    setView('wellness');
   }
   function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
-
-  // everything shown about the cycle is derived from what's actually been
-  // logged — nothing here is hard-coded copy about how "settled" it is.
-  function cycleInsights(summary, today) {
-    var periods = summary.periods; // newest first
-    if (!periods.length) return null;
-    var last = periods[0];
-    var lens = summary.cycleLengths.slice(-6);
-    var n = lens.length;
-    var onPeriod = Store.isPeriodDay(today);
-    var dayNum = Math.max(1, daysBetween(last.start, today) + 1);
-    var lines = [];
-
-    lines.push('last period: ' + prettyDate(last.start) +
-      (last.length > 1 ? ' – ' + prettyDate(last.end) : '') + ' (' + plural(last.length, 'day') + ')');
-
-    var sub = (onPeriod ? 'period day ' : 'cycle day ') + dayNum;
-
-    if (periods.length >= 2) {
-      var recentPeriods = periods.slice(0, 6);
-      var avgLen = Math.round(sum(recentPeriods, function (p) { return p.length; }) / recentPeriods.length);
-      lines.push('periods usually last ~' + plural(avgLen, 'day'));
-    }
-
-    if (!n) {
-      lines.push('log your next period to see your average cycle length and a next-period estimate');
-      return { lines: lines, subtitle: sub };
-    }
-
-    var avg = Math.round(sum(lens, function (x) { return x; }) / n);
-    var min = Math.min.apply(null, lens), max = Math.max.apply(null, lens);
-    var spread = max - min;
-    var cycleLine = n === 1
-      ? 'your cycle so far: ' + avg + ' days (1 cycle logged — the estimate sharpens with each one)'
-      : 'avg cycle: ~' + avg + ' days (range ' + min + '–' + max + ', ' + (n < 3 ? 'only ' : 'last ') + plural(n, 'cycle') + ')';
-    lines.push(cycleLine);
-    if (n >= 3) {
-      lines.push(spread <= 4 ? 'pretty regular — within a few days each time'
-        : spread <= 9 ? 'some natural variation — about ' + spread + ' days between your shortest and longest'
-        : 'varies a lot cycle to cycle — about ' + spread + ' days between shortest and longest');
-    }
-
-    var win = n === 1 ? 3 : Math.min(7, Math.max(2, Math.ceil(spread / 2)));
-    var next = addDaysISO(last.start, avg);
-    var daysTo = daysBetween(today, next);
-    if (daysTo > 1) {
-      lines.push('next period expected around ' + prettyDate(next) + ' (in ' + daysTo + ' days, give or take ' + win + ')');
-      sub += ' · next period in ~' + daysTo + ' days';
-    } else if (daysTo === 1) {
-      lines.push('next period expected tomorrow (give or take ' + win + ' days)');
-      sub += ' · next period ~tomorrow';
-    } else if (daysTo === 0) {
-      lines.push('next period expected today (give or take ' + win + ' days)');
-      sub += ' · next period due about now';
-    } else {
-      var late = -daysTo;
-      lines.push(late <= win
-        ? 'estimated start was ' + prettyDate(next) + ' — ' + plural(late, 'day') + ' past, still within your usual range'
-        : 'estimated start was ' + prettyDate(next) + ' — ' + plural(late, 'day') + ' past your usual range. If that’s unusual for you, worth mentioning to your doctor');
-      sub += ' · ' + plural(late, 'day') + ' past the estimate';
-    }
-    return { lines: lines, subtitle: sub };
+  function shortDate(iso) {
+    return new Date(iso + 'T00:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   }
 
-  views.tracker = function () {
-    var wrap = el('<section class="stack"></section>');
+  var MED_SLOTS = [
+    { key: 'morning', emoji: '☀️', label: 'morning' },
+    { key: 'afternoon', emoji: '🌤️', label: 'afternoon' },
+    { key: 'evening', emoji: '🌆', label: 'evening' },
+    { key: 'bedtime', emoji: '🌙', label: 'bedtime' }
+  ];
+  var DAY_LETTERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+  function slotInfo(key) {
+    return MED_SLOTS.filter(function (s) { return s.key === key; })[0] || MED_SLOTS[0];
+  }
+
+  // ---- period ---------------------------------------------------------------
+  var calMonth = null; // 'YYYY-MM-01' of the month the calendar is showing
+
+  function cycleStatusLine(info) {
+    if (info.status === 'unknown') return 'log your next period to unlock an estimate';
+    var range = shortDate(info.nextFrom) + ' – ' + shortDate(info.nextTo);
+    if (info.status === 'upcoming') return 'next period: around ' + shortDate(info.next) + ' (in ' + plural(info.daysTo, 'day') + '). Likely window ' + range + '.';
+    if (info.status === 'due') {
+      if (info.daysTo > 0) return 'next period is due soon: around ' + shortDate(info.next) + ' (window ' + range + ').';
+      if (info.daysTo === 0) return 'next period is expected today (window ' + range + ').';
+      return 'a little past the estimate (' + plural(info.late, 'day') + '), still within your usual range of ' + range + '.';
+    }
+    return 'estimated start was ' + shortDate(info.next) + ' — ' + plural(info.late, 'day') + ' past your usual range. If that’s unusual for you, worth mentioning to your doctor.';
+  }
+
+  function cycleBar(info) {
+    var total = info.segments.reduce(function (s, x) { return s + x.days; }, 0) || 1;
+    var bar = el('<div class="cycle-bar"></div>');
+    info.segments.forEach(function (seg) {
+      if (!seg.days) return;
+      bar.appendChild(el('<span class="cycle-seg ' + seg.key + '" style="flex:' + seg.days + '"></span>'));
+    });
+    var pos = Math.min(100, Math.max(0, ((info.dayNum - 0.5) / total) * 100));
+    bar.appendChild(el('<span class="cycle-marker" style="left:' + pos + '%"></span>'));
+    return bar;
+  }
+
+  function cycleBars(info) {
+    var max = Math.max.apply(null, info.bars.concat([info.avg || 0]));
+    var min = Math.min.apply(null, info.bars);
+    var floor = Math.max(0, min - 8);          // zoom in: bars start near the shortest cycle
+    var span = Math.max(1, max - floor);
+    var H = 84;
+    var host = el('<div class="cycle-bars"></div>');
+    var avgBottom = Math.round(((info.avg - floor) / span) * H * 0.85) + 12;
+    host.appendChild(el('<div class="cycle-avg-line" style="bottom:' + avgBottom + 'px"><span>avg ' + info.avg + '</span></div>'));
+    info.bars.forEach(function (len) {
+      var h = Math.round(((len - floor) / span) * H * 0.85) + 12;
+      host.appendChild(el('<div class="cycle-bar-col"><div class="cycle-bar-val">' + len + '</div><div class="cycle-bar-fill" style="height:' + h + 'px"></div></div>'));
+    });
+    return host;
+  }
+
+  function periodCalendar(info) {
     var today = Store.todayISO();
-    var onPeriodToday = Store.isPeriodDay(today);
-    var summary = Store.cyclesSummary();
-    var insights = cycleInsights(summary, today);
+    if (!calMonth) calMonth = today.slice(0, 8) + '01';
+    var first = new Date(calMonth + 'T00:00:00');
+    var daysInMonth = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+    var logged = {};
+    Store.state.periodDays.forEach(function (p) { logged[p.date] = true; });
 
-    wrap.appendChild(el('<div class="hello"><h1>tracker 🌙</h1><p class="muted">' +
-      esc(insights ? insights.subtitle : 'log your period to start tracking') + '</p></div>'));
-
-    var cycleCard = el('<div class="card"></div>');
-    cycleCard.appendChild(el('<h3>cycle tracker 🩸</h3>'));
-
-    var toggleBtn = el('<button class="btn wide' + (onPeriodToday ? '' : ' primary') + '" style="margin-top:8px">' +
-      (onPeriodToday ? 'remove today as a period day' : 'log today as a period day') + '</button>');
-    toggleBtn.addEventListener('click', function () { Store.togglePeriodDay(today); render(); });
-    cycleCard.appendChild(toggleBtn);
-
-    var pastToggle = el('<button class="btn small wide" style="margin-top:8px">+ log a past period</button>');
-    cycleCard.appendChild(pastToggle);
-    var pastFormWrap = el('<div style="display:none;margin-top:12px"></div>');
-    pastFormWrap.innerHTML =
-      '<form id="pastPeriodForm" class="form-grid">' +
-        '<label>start date<span class="date-wrap"><input name="start" type="date" required value="' + today + '"></span></label>' +
-        '<label>length (days)<input name="length" type="number" min="1" max="14" value="5" required></label>' +
-        '<label class="wide">flow<select name="flow">' +
-          '<option value="light">light</option><option value="medium" selected>medium</option><option value="heavy">heavy</option>' +
-        '</select></label>' +
-        '<button class="btn primary wide" type="submit">log it</button>' +
-      '</form>';
-    cycleCard.appendChild(pastFormWrap);
-    pastToggle.addEventListener('click', function () {
-      var showing = pastFormWrap.style.display !== 'none';
-      pastFormWrap.style.display = showing ? 'none' : 'block';
+    var card = el('<div class="card"></div>');
+    card.innerHTML =
+      '<div class="card-head"><h3>calendar 🗓️</h3>' +
+      '<div class="cal-nav"><button class="icon-btn" id="calPrev" title="previous month">‹</button>' +
+      '<span class="cal-title">' + esc(first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }).toLowerCase()) + '</span>' +
+      '<button class="icon-btn" id="calNext" title="next month">›</button></div></div>';
+    var grid = el('<div class="cal-grid"></div>');
+    DAY_LETTERS.forEach(function (l) { grid.appendChild(el('<div class="cal-dow">' + l + '</div>')); });
+    for (var b = 0; b < first.getDay(); b++) grid.appendChild(el('<div class="cal-blank"></div>'));
+    for (var d = 1; d <= daysInMonth; d++) {
+      var iso = calMonth.slice(0, 8) + String(d).padStart(2, '0');
+      var cls = 'cal-day';
+      if (logged[iso]) cls += ' period';
+      else if (info && info.window != null && iso > today && iso >= info.nextFrom && iso <= info.nextTo) cls += ' expected';
+      if (iso === today) cls += ' today';
+      var future = iso > today;
+      var cell = el('<button type="button" class="' + cls + '"' + (future ? ' disabled' : '') + '>' + d + '</button>');
+      if (!future) {
+        cell.addEventListener('click', (function (isoDate) {
+          return function () { Store.togglePeriodDay(isoDate); render(); };
+        })(iso));
+      }
+      grid.appendChild(cell);
+    }
+    card.appendChild(grid);
+    card.appendChild(el('<p class="muted small" style="margin-top:10px">tap a day to log it or remove it. <span class="cal-key period">●</span> logged · <span class="cal-key expected">◌</span> expected window</p>'));
+    card.querySelector('#calPrev').addEventListener('click', function () {
+      var d0 = new Date(first); d0.setMonth(d0.getMonth() - 1);
+      calMonth = Cycle.toISO(d0); render();
     });
-    pastFormWrap.querySelector('#pastPeriodForm').addEventListener('submit', function (ev) {
-      ev.preventDefault();
-      var f = ev.target;
-      Store.logPeriodRange(f.start.value, num(f.length.value) || 1, f.flow.value);
-      toast('logged ✨');
-      render();
+    card.querySelector('#calNext').addEventListener('click', function () {
+      var d0 = new Date(first); d0.setMonth(d0.getMonth() + 1);
+      if (Cycle.toISO(d0) <= today) { calMonth = Cycle.toISO(d0); render(); }
     });
+    return card;
+  }
 
-    if (insights) {
-      var infoBox = el('<div class="floor-note" style="margin-top:10px"></div>');
-      infoBox.innerHTML = insights.lines.map(function (l) { return esc(l); }).join('<br>');
-      cycleCard.appendChild(infoBox);
+  function periodPanel(info) {
+    var today = Store.todayISO();
+    var yesterday = Cycle.addDays(today, -1);
+    var onPeriod = Store.isPeriodDay(today);
+    var ongoing = !!Store.state.periodOngoing;
+    var wrap = el('<div class="stack"></div>');
 
-      var histFold = el('<details class="fold" style="margin-top:12px"></details>');
-      histFold.innerHTML = '<summary>all periods 📜</summary><div class="fold-body"><ul class="mini-list" style="margin-top:10px" id="periodHistList"></ul></div>';
-      var histList = histFold.querySelector('#periodHistList');
-      summary.periods.slice(0, 12).forEach(function (p, i, arr) {
-        var cycleLen = i < arr.length - 1 ? daysBetween(arr[i + 1].start, p.start) : null;
+    var hero = el('<div class="card"></div>');
+    if (!info) {
+      hero.innerHTML = '<h3>period tracker 🩸</h3>' +
+        '<p class="muted">Tap when your period starts. The app fills in each day until you tell it it’s over, then builds your patterns and a next-period estimate from what you log.</p>';
+    } else {
+      hero.innerHTML =
+        '<div class="cycle-hero"><div><div class="cycle-day">' + (onPeriod ? 'period day ' : 'day ') + info.dayNum + '</div>' +
+        '<div class="muted">' + esc(info.phaseLabel) + (info.rough ? ' · rough estimate' : '') + '</div></div></div>';
+      hero.appendChild(cycleBar(info));
+      var legend = el('<div class="cycle-legend small muted"><span class="k period">period</span><span class="k follicular">follicular</span><span class="k ovulation">ovulation</span><span class="k luteal">luteal</span></div>');
+      hero.appendChild(legend);
+      hero.appendChild(el('<p style="margin:12px 0 0">' + esc(cycleStatusLine(info)) + '</p>'));
+      hero.appendChild(el('<p class="muted small" style="margin:8px 0 0">' + esc(Cycle.PHASE_NOTES[info.phase]) + '</p>'));
+    }
+
+    var actions = el('<div class="cycle-actions"></div>');
+    if (onPeriod && ongoing) {
+      var endToday = el('<button class="btn primary">period ended today</button>');
+      endToday.addEventListener('click', function () { Store.endPeriod(today); toast('logged ✨'); render(); });
+      var endYest = el('<button class="btn small">ended yesterday</button>');
+      endYest.addEventListener('click', function () { Store.endPeriod(yesterday); toast('logged ✨'); render(); });
+      actions.appendChild(endToday); actions.appendChild(endYest);
+    } else if (onPeriod) {
+      var keep = el('<button class="btn">still going: keep filling days</button>');
+      keep.addEventListener('click', function () { Store.startPeriod(info ? info.last.start : today); render(); });
+      actions.appendChild(keep);
+    } else {
+      var startBtn = el('<button class="btn primary">period started today</button>');
+      startBtn.addEventListener('click', function () { Store.startPeriod(today); toast('logged ✨ days fill in until you end it'); render(); });
+      var startY = el('<button class="btn small">started yesterday</button>');
+      startY.addEventListener('click', function () { Store.startPeriod(yesterday); toast('logged ✨'); render(); });
+      actions.appendChild(startBtn); actions.appendChild(startY);
+    }
+    hero.appendChild(actions);
+    wrap.appendChild(hero);
+
+    // ---- patterns ----
+    var pat = el('<div class="card"></div>');
+    pat.appendChild(el('<h3>your patterns 📈</h3>'));
+    if (!info || !info.n) {
+      var count = info ? info.periods.length : 0;
+      pat.appendChild(el('<p class="muted">' + (count ? count + ' period logged. ' : '') +
+        'Patterns appear once you’ve logged two periods, since a cycle is measured from one start to the next.</p>'));
+    } else {
+      var tiles = el('<div class="target-row"></div>');
+      function tile(big, small) { return '<div class="stat"><div class="stat-big">' + big + '</div><div class="stat-small muted">' + small + '</div></div>'; }
+      tiles.innerHTML = tile(info.avg + 'd', 'avg cycle') + tile(info.n > 1 ? info.min + '–' + info.max : info.avg + 'd', info.n > 1 ? 'range' : 'so far') +
+        tile(info.periodLen + 'd', 'avg period') + tile(info.regularity ? info.regularity.replace('very ', '') : '—', info.regularity ? 'regularity' : 'needs 3 cycles');
+      pat.appendChild(tiles);
+      if (info.bars.length > 1) {
+        pat.appendChild(el('<div class="recent-label" style="margin-top:16px">length of your last ' + info.bars.length + ' cycles (days)</div>'));
+        pat.appendChild(cycleBars(info));
+      }
+      var notes = [];
+      if (info.n < 3) notes.push('Based on only ' + plural(info.n, 'cycle') + ' so far, so the estimate will sharpen as you log more.');
+      else notes.push('Your cycles are ' + info.regularity + ': ' + info.spread + ' days between your shortest and longest of the last ' + info.n + '.');
+      if (info.trend) notes.push('Your last 3 cycles averaged ' + info.trend.recent + ' days vs ' + info.trend.before + ' before that: a little ' + (info.trend.longer ? 'longer' : 'shorter') + '.');
+      pat.appendChild(el('<p class="muted small" style="margin-top:12px">' + notes.map(esc).join(' ') + '</p>'));
+    }
+    wrap.appendChild(pat);
+
+    wrap.appendChild(periodCalendar(info));
+
+    // ---- phases + evidence ----
+    var about = el('<details class="fold"></details>');
+    about.innerHTML = '<summary>about the phase estimates 🔬</summary><div class="fold-body"><p class="muted small" style="margin-top:0">' +
+      'Phases are estimated from your average cycle length (ovulation is assumed ~14 days before the next period), so they’re a rough guide, not a measurement. ' +
+      'And a 2020 meta-analysis of 78 studies found only trivial differences in exercise performance across cycle phases, with no basis for general advice to change training by phase. ' +
+      'So there’s nothing to reshape in your plan. Just go by how you feel.</p></div>';
+    wrap.appendChild(about);
+
+    if (info) {
+      var hist = el('<details class="fold"></details>');
+      hist.innerHTML = '<summary>all periods 📜</summary><div class="fold-body"><ul class="mini-list" style="margin-top:10px" id="periodHistList"></ul></div>';
+      var histList = hist.querySelector('#periodHistList');
+      info.periods.slice(0, 12).forEach(function (p, i, arr) {
+        var cycleLen = i < arr.length - 1 ? Cycle.diff(arr[i + 1].start, p.start) : null;
         var li = el('<li><span>' + prettyDate(p.start) + (p.length > 1 ? ' – ' + prettyDate(p.end) : '') + '</span>' +
           '<span class="pill">' + p.length + 'd' + (cycleLen ? ' · cycle ' + cycleLen + 'd' : '') + '</span>' +
           '<button class="icon-btn del" title="delete">✕</button></li>');
@@ -1170,12 +1457,213 @@
         });
         histList.appendChild(li);
       });
-      cycleCard.appendChild(histFold);
-    } else {
-      cycleCard.appendChild(el('<p class="muted small" style="margin-top:10px">nothing logged yet — tap above when it starts 🩸</p>'));
+      wrap.appendChild(hist);
     }
-    wrap.appendChild(cycleCard);
+    return wrap;
+  }
 
+  // ---- meds -----------------------------------------------------------------
+  function scheduleText(m) {
+    var slots = m.slots.map(function (k) { return slotInfo(k).label; }).join(' + ');
+    var days = m.days ? m.days.slice().sort().map(function (d) { return ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][d]; }).join(' ') : 'every day';
+    return slots + ' · ' + days;
+  }
+
+  function medsPanel() {
+    var today = Store.todayISO();
+    var meds = Store.state.meds;
+    var wrap = el('<div class="stack"></div>');
+    var editingId = null;
+    var formSlots = ['morning'];
+    var formDays = [];
+
+    if (meds.length) {
+      // ---- today ----
+      var due = Store.dosesDue(today);
+      var streak = Store.medStreak();
+      var todayCardEl = el('<div class="card"></div>');
+      todayCardEl.appendChild(el('<div class="card-head"><h3>today 💊</h3><span class="pill">' +
+        (streak > 0 ? '🔥 ' : '') + plural(streak, 'day') + ' streak</span></div>'));
+      if (!due.length) {
+        todayCardEl.appendChild(el('<p class="muted">nothing scheduled today.</p>'));
+      } else {
+        var ul = el('<ul class="entry-list"></ul>');
+        MED_SLOTS.forEach(function (slot) {
+          due.filter(function (d) { return d.slot === slot.key; }).forEach(function (d) {
+            var li = el('<li class="shop-item' + (d.taken ? ' done' : '') + '">' +
+              '<button class="checkin-btn' + (d.taken ? ' done-today' : ' primary') + '" title="toggle">✓</button>' +
+              '<span class="entry-main">' + slot.emoji + ' ' + esc(d.med.name) + (d.med.dose ? ' <span class="muted">· ' + esc(d.med.dose) + '</span>' : '') + '</span></li>');
+            function toggle() {
+              var nowTaken = Store.toggleDose(d.med.id, d.slot, today);
+              if (nowTaken) {
+                var stillDue = Store.dosesDue(today).some(function (x) { return !x.taken; });
+                toast(stillDue ? 'logged ✓' : 'all meds done for today 💅');
+              }
+              render();
+            }
+            li.querySelector('.checkin-btn').addEventListener('click', toggle);
+            li.querySelector('.entry-main').addEventListener('click', toggle);
+            ul.appendChild(li);
+          });
+        });
+        todayCardEl.appendChild(ul);
+        var left = due.filter(function (d) { return !d.taken; }).length;
+        todayCardEl.appendChild(el('<p class="vibe-note" style="margin-top:12px">' +
+          (left ? left + ' to go today' : 'all done for today ✓') + '</p>'));
+      }
+      wrap.appendChild(todayCardEl);
+
+      // ---- last 7 days ----
+      var weekCard = el('<div class="card"></div>');
+      weekCard.appendChild(el('<h3>last 7 days</h3>'));
+      var days7 = [];
+      for (var i = 6; i >= 0; i--) days7.push(Cycle.addDays(today, -i));
+      var head = el('<div class="med-week-row med-week-head"><span></span>' + days7.map(function (d) {
+        return '<span>' + DAY_LETTERS[new Date(d + 'T00:00:00').getDay()] + '</span>';
+      }).join('') + '</div>');
+      weekCard.appendChild(head);
+      meds.forEach(function (m) {
+        var row = el('<div class="med-week-row"><span class="med-week-name">' + esc(m.name) + '</span></div>');
+        days7.forEach(function (d) {
+          var doses = Store.dosesDue(d, m.id);
+          var takenN = doses.filter(function (x) { return x.taken; }).length;
+          var sym, cls;
+          if (!doses.length) { sym = '–'; cls = 'none'; }
+          else if (takenN === doses.length) { sym = '✓'; cls = 'full'; }
+          else if (takenN > 0) { sym = '◐'; cls = 'part'; }
+          else { sym = d === today ? '·' : '○'; cls = d === today ? 'pending' : 'miss'; }
+          var cell = el('<button type="button" class="med-cell ' + cls + '">' + sym + '</button>');
+          if (doses.length) {
+            cell.addEventListener('click', function () {
+              var allTaken = takenN === doses.length;
+              doses.forEach(function (x) {
+                if (allTaken || !x.taken) Store.toggleDose(m.id, x.slot, d);
+              });
+              render();
+            });
+          } else { cell.disabled = true; }
+          row.appendChild(cell);
+        });
+        weekCard.appendChild(row);
+      });
+      var adh = Store.medAdherence(30);
+      weekCard.appendChild(el('<p class="muted small" style="margin-top:12px">tap a day to mark all of that day’s doses taken (or undo it).' +
+        (adh.pct != null ? ' Last 30 days: ' + adh.taken + ' of ' + adh.due + ' doses taken (' + adh.pct + '%).' : '') + '</p>'));
+      wrap.appendChild(weekCard);
+
+      // ---- your meds ----
+      var listCard = el('<div class="card"></div>');
+      listCard.appendChild(el('<h3>your meds</h3>'));
+      var mul = el('<ul class="entry-list"></ul>');
+      meds.forEach(function (m) {
+        var s = Store.medStreak(m.id);
+        var li = el('<li><span class="entry-main">' + esc(m.name) + (m.dose ? ' · ' + esc(m.dose) : '') +
+          '<div class="muted small">' + esc(scheduleText(m)) + (s > 1 ? ' · 🔥 ' + s + 'd' : '') + '</div></span>' +
+          '<button class="icon-btn" title="edit">✏️</button><button class="icon-btn del" title="delete">✕</button></li>');
+        li.querySelector('[title=edit]').addEventListener('click', function () { startEdit(m); });
+        li.querySelector('.del').addEventListener('click', function () {
+          if (confirm('Remove “' + m.name + '” and its history?')) { Store.deleteMed(m.id); render(); }
+        });
+        mul.appendChild(li);
+      });
+      listCard.appendChild(mul);
+      wrap.appendChild(listCard);
+    } else {
+      wrap.appendChild(el('<div class="card"><h3>meds 💊</h3><p class="muted">Add what you take and when. Each day you take everything on schedule extends your meds streak, which shows up on the fitness tab next to your fuel and fit streaks.</p></div>'));
+    }
+
+    // ---- add / edit form ----
+    var formCard = el('<div class="card"></div>');
+    formCard.innerHTML = '<h3 id="medFormTitle">' + (meds.length ? 'add another' : 'add a med') + '</h3>' +
+      '<form id="medForm" class="form-grid">' +
+      '<label class="wide">name<input name="name" placeholder="e.g. vitamin D" autocomplete="off" required></label>' +
+      '<label class="wide">dose (optional)<input name="dose" placeholder="e.g. 2000 IU" autocomplete="off"></label>' +
+      '<label class="wide">taking it since<span class="date-wrap"><input name="start" type="date" max="' + today + '" value="' + today + '"></span></label>' +
+      '<div class="wide"><div class="recent-label">when?</div><div class="recent-chips" id="slotChips" style="margin-bottom:0"></div></div>' +
+      '<div class="wide"><div class="recent-label">which days? (none selected = every day)</div><div class="recent-chips" id="dayChips" style="margin-bottom:0"></div></div>' +
+      '<button class="btn primary wide" type="submit" id="medSubmit">add med</button>' +
+      '<button type="button" class="link-btn wide" id="medCancel" style="display:none">cancel edit</button>' +
+      '</form>';
+    wrap.appendChild(formCard);
+    var form = formCard.querySelector('#medForm');
+    var slotChips = formCard.querySelector('#slotChips');
+    var dayChips = formCard.querySelector('#dayChips');
+
+    function drawChips() {
+      slotChips.innerHTML = ''; dayChips.innerHTML = '';
+      MED_SLOTS.forEach(function (s) {
+        var on = formSlots.indexOf(s.key) !== -1;
+        var c = el('<button type="button" class="chip' + (on ? ' on' : '') + '">' + s.emoji + ' ' + s.label + '</button>');
+        c.addEventListener('click', function () {
+          var i = formSlots.indexOf(s.key);
+          if (i !== -1) { if (formSlots.length > 1) formSlots.splice(i, 1); } else formSlots.push(s.key);
+          drawChips();
+        });
+        slotChips.appendChild(c);
+      });
+      DAY_LETTERS.forEach(function (l, dIdx) {
+        var on = formDays.indexOf(dIdx) !== -1;
+        var c = el('<button type="button" class="chip' + (on ? ' on' : '') + '">' + ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][dIdx] + '</button>');
+        c.addEventListener('click', function () {
+          var i = formDays.indexOf(dIdx);
+          if (i !== -1) formDays.splice(i, 1); else formDays.push(dIdx);
+          drawChips();
+        });
+        dayChips.appendChild(c);
+      });
+    }
+    drawChips();
+
+    function startEdit(m) {
+      editingId = m.id;
+      form.name.value = m.name; form.dose.value = m.dose || ''; form.start.value = m.start || today;
+      formSlots = m.slots.slice(); formDays = m.days ? m.days.slice() : [];
+      drawChips();
+      formCard.querySelector('#medFormTitle').textContent = 'edit med';
+      formCard.querySelector('#medSubmit').textContent = 'save changes';
+      formCard.querySelector('#medCancel').style.display = '';
+      formCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    formCard.querySelector('#medCancel').addEventListener('click', function () { render(); });
+    form.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var name = form.name.value.trim();
+      if (!name) return;
+      var startVal = form.start.value && form.start.value <= today ? form.start.value : today;
+      var data = { name: name, dose: form.dose.value.trim(), slots: formSlots.slice(), days: formDays.slice(), start: startVal };
+      if (editingId) { Store.updateMed(editingId, data); toast('updated ✓'); }
+      else { Store.addMed(data); toast('added ✨'); }
+      render();
+    });
+
+    return wrap;
+  }
+
+  views.wellness = function () {
+    Store.syncOngoingPeriod();
+    var today = Store.todayISO();
+    var info = Cycle.analyze(Store.cyclesSummary(), today, Store.isPeriodDay(today));
+    var wrap = el('<section class="stack"></section>');
+
+    var parts = [];
+    if (info) parts.push((Store.isPeriodDay(today) ? 'period day ' : 'cycle day ') + info.dayNum);
+    var pending = Store.dosesDue(today).filter(function (d) { return !d.taken; }).length;
+    if (pending) parts.push(plural(pending, 'med') + ' to go');
+    wrap.appendChild(el('<div class="hello"><h1>wellness 🌿</h1><p class="muted">' +
+      esc(parts.length ? parts.join(' · ') : 'period + meds, all in one place') + '</p></div>'));
+
+    var seg = el('<div class="seg" style="margin-bottom:0">' +
+      '<button type="button" class="seg-btn' + (wellnessTab === 'period' ? ' active' : '') + '" data-tab="period">🩸 period</button>' +
+      '<button type="button" class="seg-btn' + (wellnessTab === 'meds' ? ' active' : '') + '" data-tab="meds">💊 meds' + (pending ? ' •' : '') + '</button></div>');
+    seg.querySelectorAll('.seg-btn').forEach(function (b) {
+      b.addEventListener('click', function () {
+        wellnessTab = b.dataset.tab;
+        try { localStorage.setItem(WELLNESS_TAB_KEY, wellnessTab); } catch (e) { /* ignore */ }
+        render();
+      });
+    });
+    wrap.appendChild(seg);
+    wrap.appendChild(wellnessTab === 'meds' ? medsPanel() : periodPanel(info));
     return wrap;
   };
 
@@ -1402,6 +1890,7 @@
 
   function bootLocal() {
     Store.ensureFoodDatabaseSeeded(); // one-time: builds your food list from existing meal history
+    Store.syncOngoingPeriod();
     Store.markClean();
     if (!Formulas.targets(Store.state.profile)) { setView('profile'); return; }
     setView(restoreLastView() || 'fitness');
