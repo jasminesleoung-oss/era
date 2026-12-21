@@ -30,9 +30,6 @@
   }
   var FOOD_LOGGED_MSGS = ['fed & thriving 😌', 'slay, that\'s logged 💅', 'nutrition: handled ✨', 'logged it, no cap'];
   var WORKOUT_LOGGED_MSGS = ['logged it, that girl behavior 💪', 'workout slayed 💪', 'that\'s a W, logged 🔥', 'movement secured 💪'];
-  var QUEST_DONE_MSGS = ['handled it 💅', 'slay, quest complete 💅', 'that\'s done, iconic ✨', 'checked off, let\'s go 🔥'];
-  var QUEST_DONE_FREE_MSGS = ['done ✓', 'handled ✨', 'slay, done ✓'];
-  var CHECKIN_MSGS = ['checked in ✨', 'slay, checked in ✨', 'showed up, logged ✨'];
   var NUM_LOGGED_MSGS = ['logged ✨', 'slay, numbers updated 💪', 'pr energy, logged ✨'];
   function num(v) { var n = Number(v); return isNaN(n) ? 0 : n; }
 
@@ -82,6 +79,7 @@
   // backgrounding) resumes where you left off instead of always dropping
   // back to home.
   function setView(name) {
+    if (name !== 'fitness') foodLogDate = null;
     current = name;
     [].forEach.call(tabbar.querySelectorAll('.tab'), function (b) {
       b.classList.toggle('active', b.dataset.view === name);
@@ -147,84 +145,199 @@
       '</form>';
   }
 
-  function foodFormHTML() {
-    // The search box IS the "what did you eat?" field — form="mForm" links
-    // this input (which sits outside the <form> for layout reasons) into
-    // the form's own fields, so there's no separate/duplicate name box.
-    // Picking a result fills it in; typing your own text works exactly
-    // the same as manual entry always did. No portion/grams field anymore —
-    // your own database stores the exact macros you logged last time, not
-    // a per-100g value that needs scaling.
-    return '<h3 style="margin-top:2px">add food</h3>' +
-      '<div id="recentWrap"></div>' +
-      '<div class="search-row">' +
-        '<input name="name" form="mForm" id="foodSearch" placeholder="e.g. chicken & rice bowl" autocomplete="off" required>' +
-      '</div>' +
-      '<div class="search-hint">start typing to pull from your own food list — anything new saves automatically. 📋</div>' +
-      '<ul class="results" id="results"></ul>' +
-      '<form id="mForm" class="form-grid">' +
-      '<label class="wide">date<span class="date-wrap"><input name="date" type="date" value="' + Store.todayISO() + '" max="' + Store.todayISO() + '" required></span></label>' +
-      '<label>calories<input name="calories" type="number" min="0" required></label>' +
-      '<label>protein (g)<input name="protein" type="number" min="0" placeholder="0"></label>' +
-      '<label>carbs (g)<input name="carbs" type="number" min="0" placeholder="0"></label>' +
-      '<label>fat (g)<input name="fat" type="number" min="0" placeholder="0"></label>' +
-      '<button class="btn primary wide" type="submit">log food</button>' +
-      '</form>';
+  // ---- food logging: tap something from your own list to log it ---------
+  // foodLogDate stays null for "today"; it's only set while backfilling a
+  // past day, and resets as soon as you leave the fitness tab.
+  var foodLogDate = null;
+  function foodDate() { return foodLogDate || Store.todayISO(); }
+  function foodKey(name) { return (name || '').trim().toLowerCase(); }
+
+  // your most-logged foods (ties → most recent), with their latest macros
+  function frequentFoods(limit) {
+    var counts = {}, last = {};
+    Store.state.meals.forEach(function (m, i) {
+      var k = foodKey(m.name);
+      if (!k) return;
+      counts[k] = (counts[k] || 0) + 1;
+      last[k] = i;
+    });
+    return Store.state.foodDatabase
+      .filter(function (f) { return counts[foodKey(f.name)]; })
+      .sort(function (a, b) {
+        var ka = foodKey(a.name), kb = foodKey(b.name);
+        return (counts[kb] - counts[ka]) || (last[kb] - last[ka]);
+      })
+      .slice(0, limit);
   }
 
-  // wires the food-search + recent-chips + submit behavior for a food form
-  // that's already in the DOM (possibly hidden) inside `card`.
-  function wireFoodForm(card, onDone) {
-    var resultsEl = card.querySelector('#results');
-    var searchInput = card.querySelector('#foodSearch');
-    var mForm = card.querySelector('#mForm');
+  function logFoodEntry(f) {
+    Store.addMeal({
+      name: f.name, calories: num(f.calories), protein: num(f.protein),
+      carbs: num(f.carbs), fat: num(f.fat), date: foodDate()
+    });
+    toast(foodDate() === Store.todayISO() ? pickRandom(FOOD_LOGGED_MSGS) : 'backfilled ✨ streaks updated');
+  }
 
-    function fillFromEntry(f) {
-      mForm.name.value = f.name;
-      mForm.calories.value = num(f.calories) || '';
-      mForm.protein.value = num(f.protein) || 0;
-      mForm.carbs.value = num(f.carbs) || 0;
-      mForm.fat.value = num(f.fat) || 0;
-      resultsEl.innerHTML = '';
-    }
-    (function renderRecent() {
-      var seen = {}, recents = [];
-      Store.state.meals.slice().reverse().forEach(function (m) {
-        var k = (m.name || '').trim().toLowerCase();
-        if (!k || seen[k]) return; seen[k] = true; recents.push(m);
+  // keeps whatever's typed if the app gets backgrounded and reloaded
+  // mid-entry, instead of silently clearing it.
+  function wireDraft(kind, formWrap, fieldNames, editingIdGetter, editingIdSetter) {
+    // scoped to formWrap and a plain attribute selector (not form[name]) so
+    // it works while the tree is still detached; the 'input' listener lives
+    // on formWrap so it catches every field.
+    function fieldEl(n) { return formWrap.querySelector('[name="' + n + '"]'); }
+    function save() {
+      var fields = {};
+      fieldNames.forEach(function (n) { var f = fieldEl(n); fields[n] = f ? f.value : ''; });
+      saveFormDraft(kind, {
+        editingId: editingIdGetter(),
+        submitLabel: formWrap.querySelector('button[type=submit]').textContent,
+        fields: fields
       });
-      recents = recents.slice(0, 8);
-      var wrapR = card.querySelector('#recentWrap');
-      if (!recents.length) { wrapR.innerHTML = ''; return; }
-      wrapR.innerHTML = '<div class="recent-label">recent — tap to re-add ⚡</div>';
+    }
+    formWrap.addEventListener('input', save);
+    var draft = loadFormDraft(kind);
+    if (draft && draft.fields) {
+      editingIdSetter(draft.editingId || null);
+      formWrap.querySelector('button[type=submit]').textContent = draft.submitLabel || formWrap.querySelector('button[type=submit]').textContent;
+      fieldNames.forEach(function (n) { var f = fieldEl(n); if (f && draft.fields[n] != null) f.value = draft.fields[n]; });
+      formWrap.style.display = 'block';
+    }
+  }
+
+  function fuelCard(t) {
+    var today = Store.todayISO();
+    var date = foodDate();
+    var backfilling = date !== today;
+
+    var todayMeals = Store.mealsOn(today);
+    var calEaten = sum(todayMeals, function (m) { return num(m.calories); });
+    var proteinEaten = sum(todayMeals, function (m) { return num(m.protein); });
+    var carbsEaten = sum(todayMeals, function (m) { return num(m.carbs); });
+    var fatEaten = sum(todayMeals, function (m) { return num(m.fat); });
+
+    var card = el('<div class="card"></div>');
+    card.appendChild(el('<div class="card-head"><h3>fuel check 🍽️</h3></div>'));
+    card.appendChild(el('<p class="vibe-note">' + esc(calorieVibe(calEaten, t.calories)) + '</p>'));
+    var grid = el('<div class="metric-grid"></div>');
+    grid.appendChild(metricCard('calories', calEaten, t.calories, 'kcal'));
+    grid.appendChild(metricCard('protein', proteinEaten, t.protein, 'g'));
+    grid.appendChild(metricCard('carbs', carbsEaten, t.carbs, 'g'));
+    grid.appendChild(metricCard('fat', fatEaten, t.fat, 'g'));
+    card.appendChild(grid);
+
+    card.appendChild(el('<p class="muted small" style="margin-top:12px">weight loss: <strong>' + t.minCalories +
+      ' kcal</strong> · maintenance: <strong>' + t.tdee + ' kcal</strong>' +
+      (t.floored ? ' — your target’s held at the floor.' : '') + '</p>'));
+
+    // ---- quick add ----
+    var quick = el('<div class="quick-add"></div>');
+    quick.innerHTML =
+      '<div class="quick-label">' + (backfilling
+        ? 'logging for <strong>' + esc(prettyDate(date)) + '</strong> · <button type="button" class="link-btn" id="foodBackToday">back to today</button>'
+        : 'what did you eat?') + '</div>' +
+      '<div class="search-row"><input id="foodSearch" placeholder="search your foods…" autocomplete="off"></div>' +
+      '<ul class="results" id="results"></ul>' +
+      '<div id="frequentWrap"></div>' +
+      '<div class="quick-actions">' +
+        '<button type="button" class="btn small" id="newFoodBtn">+ new food</button>' +
+        '<button type="button" class="link-btn" id="pastDayBtn">log a past day</button>' +
+      '</div>' +
+      '<div class="search-row" id="pastDayRow" style="display:none"><input type="date" id="pastDayInput" max="' + today + '" value="' + date + '"></div>';
+    card.appendChild(quick);
+
+    var searchInput = quick.querySelector('#foodSearch');
+    var resultsEl = quick.querySelector('#results');
+    var freqWrap = quick.querySelector('#frequentWrap');
+
+    function pick(f) { logFoodEntry(f); render(); }
+
+    var frequent = frequentFoods(8);
+    if (frequent.length) {
+      freqWrap.innerHTML = '<div class="recent-label">your usuals — tap to log ⚡</div>';
       var row = el('<div class="recent-chips"></div>');
-      recents.forEach(function (m) {
-        var chip = el('<button type="button" class="chip">' + esc(m.name) +
-          ' <span class="chip-cal">' + num(m.calories) + '</span></button>');
-        chip.addEventListener('click', function () { fillFromEntry(m); });
+      frequent.forEach(function (f) {
+        var chip = el('<button type="button" class="chip">' + esc(f.name) +
+          ' <span class="chip-cal">' + num(f.calories) + '</span></button>');
+        chip.addEventListener('click', function () { pick(f); });
         row.appendChild(chip);
       });
-      wrapR.appendChild(row);
-    })();
+      freqWrap.appendChild(row);
+    }
 
-    // pure local filter over your own food database — no network, instant.
+    // ---- new / edit form (collapsed until needed) ----
+    var formWrap = el('<div id="foodFormWrap" style="display:none;margin-top:6px"></div>');
+    formWrap.innerHTML =
+      '<h3 id="foodFormTitle" style="margin-top:2px">new food</h3>' +
+      '<form id="mForm" class="form-grid">' +
+      '<label class="wide">name<input name="name" placeholder="e.g. chicken & rice bowl" autocomplete="off" required></label>' +
+      '<label>calories<input name="calories" type="number" inputmode="decimal" min="0" required></label>' +
+      '<label>protein (g)<input name="protein" type="number" inputmode="decimal" min="0" placeholder="0"></label>' +
+      '<details class="wide more-macros"><summary>carbs &amp; fat (optional)</summary>' +
+        '<div class="form-grid" style="margin-top:10px">' +
+        '<label>carbs (g)<input name="carbs" type="number" inputmode="decimal" min="0" placeholder="0"></label>' +
+        '<label>fat (g)<input name="fat" type="number" inputmode="decimal" min="0" placeholder="0"></label>' +
+        '</div></details>' +
+      '<button class="btn primary wide" type="submit">log it</button>' +
+      '<button type="button" class="link-btn wide" id="foodFormCancel">cancel</button>' +
+      '</form>';
+    card.appendChild(formWrap);
+    var mForm = formWrap.querySelector('#mForm');
+    var formTitle = formWrap.querySelector('#foodFormTitle');
+    var submitBtn = formWrap.querySelector('button[type=submit]');
+
+    function openForm(p, editing) {
+      p = p || {};
+      mForm.name.value = p.name || '';
+      mForm.calories.value = p.calories != null ? num(p.calories) : '';
+      mForm.protein.value = p.protein != null ? num(p.protein) : '';
+      mForm.carbs.value = p.carbs != null ? num(p.carbs) : '';
+      mForm.fat.value = p.fat != null ? num(p.fat) : '';
+      formTitle.textContent = editing ? 'edit food' : 'new food';
+      submitBtn.textContent = editing ? 'save changes' : 'log it';
+      formWrap.style.display = 'block';
+      formWrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      (p.name ? mForm.calories : mForm.name).focus();
+    }
+    function closeForm() {
+      editingMealId = null;
+      clearFormDraft('food');
+      formWrap.style.display = 'none';
+    }
+
+    quick.querySelector('#newFoodBtn').addEventListener('click', function () {
+      if (formWrap.style.display !== 'none') { closeForm(); return; }
+      openForm({ name: searchInput.value.trim() }, false);
+    });
+    formWrap.querySelector('#foodFormCancel').addEventListener('click', closeForm);
+
+    // ---- search over your own list ----
     function runSearch() {
-      var q = searchInput.value.trim().toLowerCase();
-      if (!q) { resultsEl.innerHTML = ''; return; }
+      var raw = searchInput.value.trim();
+      var q = raw.toLowerCase();
+      if (!q) { resultsEl.innerHTML = ''; freqWrap.style.display = ''; return; }
+      freqWrap.style.display = 'none';
       var matches = Store.state.foodDatabase.filter(function (f) {
-        return f.name.toLowerCase().indexOf(q) !== -1;
-      }).slice(0, 8);
-      if (!matches.length) {
-        resultsEl.innerHTML = '<li class="searching">nothing in your food list yet — fill in macros below and it’ll save for next time. 👇</li>';
-        return;
-      }
+        return foodKey(f.name).indexOf(q) !== -1;
+      }).sort(function (a, b) {
+        var sa = foodKey(a.name).indexOf(q) === 0 ? 0 : 1, sb = foodKey(b.name).indexOf(q) === 0 ? 0 : 1;
+        return sa - sb || a.name.localeCompare(b.name);
+      }).slice(0, 6);
       resultsEl.innerHTML = '';
       matches.forEach(function (f) {
-        var li = el('<li><span><span class="result-name">' + esc(f.name) + '</span></span>' +
-          '<span class="result-macros">' + num(f.calories) + ' kcal · ' + num(f.protein) + 'g P</span></li>');
-        li.addEventListener('click', function () { fillFromEntry(f); });
+        var li = el('<li><span class="result-name">' + esc(f.name) + '</span>' +
+          '<span class="result-macros">' + num(f.calories) + ' kcal · ' + num(f.protein) + 'g P · tap to log</span></li>');
+        li.addEventListener('click', function () { pick(f); });
         resultsEl.appendChild(li);
       });
+      var exact = matches.some(function (f) { return foodKey(f.name) === q; });
+      if (!exact) {
+        var add = el('<li class="add-new"><span class="result-name">+ add “' + esc(raw) + '” as a new food</span></li>');
+        add.addEventListener('click', function () {
+          searchInput.value = ''; runSearch();
+          openForm({ name: raw }, false);
+        });
+        resultsEl.appendChild(add);
+      }
     }
     searchInput.addEventListener('input', runSearch);
 
@@ -236,19 +349,71 @@
         calories: num(f.calories.value),
         protein: num(f.protein.value),
         carbs: num(f.carbs.value),
-        fat: num(f.fat.value),
-        date: f.date.value || Store.todayISO()
+        fat: num(f.fat.value)
       };
+      if (!data.name) return;
       if (editingMealId) {
         Store.updateMeal(editingMealId, data);
         toast('food updated ✓');
         editingMealId = null;
       } else {
+        data.date = foodDate();
         Store.addMeal(data);
-        toast(data.date === Store.todayISO() ? pickRandom(FOOD_LOGGED_MSGS) : 'backfilled ✨ streaks updated');
+        toast(foodDate() === today ? pickRandom(FOOD_LOGGED_MSGS) : 'backfilled ✨ streaks updated');
       }
-      onDone();
+      clearFormDraft('food');
+      render();
     });
+
+    // ---- past-day backfill ----
+    var backBtn = quick.querySelector('#foodBackToday');
+    if (backBtn) backBtn.addEventListener('click', function () { foodLogDate = null; render(); });
+    quick.querySelector('#pastDayBtn').addEventListener('click', function () {
+      var r = quick.querySelector('#pastDayRow');
+      r.style.display = r.style.display === 'none' ? 'flex' : 'none';
+    });
+    quick.querySelector('#pastDayInput').addEventListener('change', function (e) {
+      var v = e.target.value;
+      foodLogDate = (v && v !== today && v < today) ? v : null;
+      render();
+    });
+
+    // ---- the log for whichever day you're on (always visible = easy undo) ----
+    card.appendChild(el('<div class="quick-label">' + (backfilling ? esc(prettyDate(date)) + '’s log' : 'today’s log') + '</div>'));
+    var shown = Store.mealsOn(date);
+    if (!shown.length) {
+      card.appendChild(el('<p class="muted small">nothing yet — tap a food above 👆</p>'));
+    } else {
+      var list = el('<ul class="entry-list"></ul>');
+      shown.forEach(function (m) {
+        var li = el('<li><span class="entry-main">' + esc(m.name) + ' · ' + num(m.calories) + ' kcal · ' + num(m.protein) + 'g P</span>' +
+          '<button class="icon-btn" title="edit">✏️</button>' +
+          '<button class="icon-btn" title="delete">✕</button></li>');
+        li.querySelector('[title=edit]').addEventListener('click', function () {
+          editingMealId = m.id;
+          openForm(m, true);
+        });
+        li.querySelector('[title=delete]').addEventListener('click', function () {
+          Store.deleteMeal(m.id); toast('food removed'); render();
+        });
+        list.appendChild(li);
+      });
+      card.appendChild(list);
+    }
+
+    var links = el('<div class="card-links"></div>');
+    links.innerHTML =
+      '<button class="link-btn" id="openMacroHistory">📊 see your macros over time</button>' +
+      '<button class="link-btn" id="openFoodDatabase">🍽️ your food list</button>';
+    links.querySelector('#openMacroHistory').addEventListener('click', function () { setView('macroHistory'); });
+    links.querySelector('#openFoodDatabase').addEventListener('click', function () { setView('foodDatabase'); });
+    card.appendChild(links);
+
+    wireDraft('food', formWrap, ['name', 'calories', 'protein', 'carbs', 'fat'],
+      function () { return editingMealId; }, function (v) { editingMealId = v; });
+    if (editingMealId) formTitle.textContent = 'edit food';
+
+    return card;
   }
 
   function wireWorkoutForm(card, onDone) {
@@ -275,13 +440,140 @@
     });
   }
 
+  // ---- fit check: 3 strength + 2 cardio a week, any order, 2 rest days ----
+  function fitCard() {
+    var today = Store.todayISO();
+    var slots = Plans.fillWeekSlots(Store.workoutsThisWeek());
+    var core = slots.filter(function (s) { return !s.optional; });
+    var doneCount = core.filter(function (s) { return s.workout; }).length;
+    var restTaken = Store.restDaysTakenThisWeek();
+    var restToday = Store.isRestDay(today);
+
+    var card = el('<div class="card"></div>');
+    card.appendChild(el('<div class="card-head"><h3>fit check 💪</h3>' +
+      '<button class="btn small" id="toggleWorkoutForm">+ log</button></div>'));
+    card.appendChild(el('<p class="vibe-note">' + doneCount + ' of ' + core.length +
+      ' this week · 3 strength + 2 cardio, any order 🎲</p>'));
+    card.appendChild(el('<div class="bar" style="margin:8px 0 12px"><div class="bar-fill" style="width:' +
+      Math.round((doneCount / core.length) * 100) + '%"></div></div>'));
+
+    var list = el('<ul class="mini-list lineup-list"></ul>');
+    slots.forEach(function (slot) {
+      var li;
+      if (slot.workout) {
+        li = el('<li class="lineup-row done"><span class="lineup-check">✓</span>' +
+          '<div class="lineup-mid"><div class="lineup-label">' + slot.emoji + ' ' + esc(slot.label) + '</div>' +
+          '<div class="muted small">done — ' + esc(slot.workout.name || slot.workout.type) + '</div></div></li>');
+      } else {
+        li = el('<li class="lineup-row"><span class="lineup-check">○</span>' +
+          '<div class="lineup-mid"><div class="lineup-label">' + slot.emoji + ' ' + esc(slot.label) + '</div>' +
+          '<div class="muted small">' + esc(slot.detail) + '</div></div>' +
+          '<button class="lineup-add" data-preset="' + esc(slot.preset) + '" title="log: ' + esc(slot.label) + '">+</button></li>');
+      }
+      list.appendChild(li);
+    });
+
+    var restDone = restTaken >= Plans.REST_DAYS;
+    var restLi = el('<li class="lineup-row' + (restDone ? ' done' : '') + '">' +
+      '<button class="lineup-check rest-check" title="toggle today as a rest day">' + (restDone ? '✓' : '○') + '</button>' +
+      '<div class="lineup-mid"><div class="lineup-label">😴 rest days <span class="muted small"> — ' +
+      restTaken + '/' + Plans.REST_DAYS + ' this week' + (restToday ? ' · today counts' : '') + '</span></div>' +
+      '<div class="muted small">tap the circle to count today. rest is part of the plan, not a lapse.</div></div></li>');
+    restLi.querySelector('.rest-check').addEventListener('click', function () {
+      Store.toggleRestDay(today);
+      render();
+    });
+    list.appendChild(restLi);
+    card.appendChild(list);
+
+    // ---- why this mix (the research, short) ----
+    var why = el('<details class="fold" style="margin-top:14px"></details>');
+    why.innerHTML = '<summary>why this mix? 🔬</summary><div class="fold-body"><ul class="tips">' +
+      '<li><strong>3 strength + 2 cardio.</strong> ACSM’s baseline is 2–3 strength days a week (about 48 hours before training the same muscles again) plus regular cardio. Your walks count toward the weekly activity total too.</li>' +
+      '<li><strong>Only 2 cardio days.</strong> Research on combining lifting and cardio finds 3+ endurance sessions a week can blunt strength gains, while 2 mostly doesn’t. So: one easy zone-2 day, one interval day.</li>' +
+      '<li><strong>Space it out.</strong> Keep a day between strength sessions, skip intervals the day before lower body, and if you do two things in one day, lift first.</li>' +
+      '<li><strong>A week that works:</strong> mon lower · tue zone-2 · wed rest · thu upper + core · fri intervals · sat full-body · sun rest. Shuffle freely.</li>' +
+      '<li><strong>Missed one?</strong> Skip it. No make-ups, no doubling up. Showing up most weeks beats catching up.</li>' +
+      '</ul><p class="muted small" style="margin-top:10px">based on ACSM position stands + NSCA’s review of concurrent training.</p></div>';
+    card.appendChild(why);
+
+    card.appendChild(el('<button class="link-btn" id="openExercises" style="margin-top:12px">📈 track your exercise numbers</button>'));
+    card.querySelector('#openExercises').addEventListener('click', function () { setView('exercises'); });
+
+    var weekWorkouts = Store.workoutsThisWeek().slice().sort(function (a, b) { return b.date.localeCompare(a.date); });
+    if (weekWorkouts.length) {
+      var logFold = el('<details class="fold" style="margin-top:14px"></details>');
+      logFold.innerHTML = '<summary>this week’s fit log 📋</summary><div class="fold-body"><ul class="entry-list" id="workoutLogList" style="margin-top:12px"></ul></div>';
+      var logList = logFold.querySelector('#workoutLogList');
+      weekWorkouts.forEach(function (w) {
+        var shortDate = new Date(w.date + 'T00:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+        var li = el('<li>' +
+          '<span class="entry-main">' + esc(shortDate) + ' · ' + esc(w.name || w.type) + ' · ' + num(w.durationMin) + ' min · ' + esc(w.intensity) + '</span>' +
+          '<button class="icon-btn" title="edit">✏️</button>' +
+          '<button class="icon-btn" title="delete">✕</button></li>');
+        li.querySelector('[title=edit]').addEventListener('click', function () { editWorkout(w); });
+        li.querySelector('[title=delete]').addEventListener('click', function () {
+          Store.deleteWorkout(w.id); toast('workout removed'); render();
+        });
+        logList.appendChild(li);
+      });
+      card.appendChild(logFold);
+    }
+
+    var wFormWrap = el('<div id="workoutFormWrap" style="display:none;margin-top:14px"></div>');
+    wFormWrap.innerHTML = workoutFormHTML();
+    card.appendChild(wFormWrap);
+
+    function openWorkoutForm(presetType) {
+      if (presetType) {
+        var sel = wFormWrap.querySelector('select[name=type]');
+        if (sel) sel.value = presetType;
+      }
+      wFormWrap.style.display = 'block';
+      wFormWrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    card.querySelectorAll('.lineup-add').forEach(function (b) {
+      b.addEventListener('click', function () { openWorkoutForm(b.dataset.preset); });
+    });
+
+    function editWorkout(w) {
+      editingWorkoutId = w.id;
+      var f = wFormWrap.querySelector('#wForm');
+      f.date.value = w.date || Store.todayISO();
+      f.name.value = w.name || '';
+      f.type.value = w.type;
+      f.durationMin.value = w.durationMin;
+      f.intensity.value = w.intensity;
+      f.notes.value = w.notes || '';
+      wFormWrap.querySelector('button[type=submit]').textContent = 'save changes';
+      wFormWrap.style.display = 'block';
+      wFormWrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    card.querySelector('#toggleWorkoutForm').addEventListener('click', function () {
+      var showing = wFormWrap.style.display !== 'none';
+      if (showing) {
+        editingWorkoutId = null;
+        wFormWrap.querySelector('button[type=submit]').textContent = 'log workout';
+        clearFormDraft('workout');
+      }
+      wFormWrap.style.display = showing ? 'none' : 'block';
+      if (!showing) wFormWrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+
+    wireDraft('workout', wFormWrap, ['date', 'name', 'type', 'durationMin', 'intensity', 'notes'],
+      function () { return editingWorkoutId; }, function (v) { editingWorkoutId = v; });
+    wireWorkoutForm(wFormWrap, function () { clearFormDraft('workout'); render(); });
+
+    return card;
+  }
+
   views.fitness = function () {
     editingWorkoutId = null;
     editingMealId = null;
     var wrap = el('<section class="stack"></section>');
     var t = Formulas.targets(Store.state.profile);
     var today = Store.todayISO();
-    var meals = Store.mealsOn(today);
     var firstName = (Store.state.profile.name || '').trim().split(/\s+/)[0];
 
     wrap.appendChild(el(
@@ -301,226 +593,8 @@
       return wrap;
     }
 
-    // ---- fuel check (macros) — up top since it's the most-used action ----
-    var calEaten = sum(meals, function (m) { return num(m.calories); });
-    var proteinEaten = sum(meals, function (m) { return num(m.protein); });
-    var carbsEaten = sum(meals, function (m) { return num(m.carbs); });
-    var fatEaten = sum(meals, function (m) { return num(m.fat); });
-
-    var macCard = el('<div class="card"></div>');
-    macCard.appendChild(el('<div class="card-head"><h3>fuel check 🍽️</h3>' +
-      '<button class="btn small" id="toggleFoodForm">+ log</button></div>'));
-    macCard.appendChild(el('<p class="vibe-note">' + esc(calorieVibe(calEaten, t.calories)) + '</p>'));
-    var grid = el('<div class="metric-grid"></div>');
-    grid.appendChild(metricCard('calories', calEaten, t.calories, 'kcal'));
-    grid.appendChild(metricCard('protein', proteinEaten, t.protein, 'g'));
-    grid.appendChild(metricCard('carbs', carbsEaten, t.carbs, 'g'));
-    grid.appendChild(metricCard('fat', fatEaten, t.fat, 'g'));
-    macCard.appendChild(grid);
-
-    macCard.appendChild(el('<p class="muted small" style="margin-top:12px">weight loss: <strong>' + t.minCalories +
-      ' kcal</strong> · maintenance: <strong>' + t.tdee + ' kcal</strong>' +
-      (t.floored ? ' — your target’s held at the floor.' : '') + '</p>'));
-
-    if (meals.length) {
-      var foodLogFold = el('<details class="fold" style="margin-top:14px"></details>');
-      foodLogFold.innerHTML = '<summary>today’s fuel log 📋</summary><div class="fold-body"><ul class="entry-list" id="foodLogList" style="margin-top:12px"></ul></div>';
-      var foodLogList = foodLogFold.querySelector('#foodLogList');
-      meals.forEach(function (m) {
-        var li = el('<li>' +
-          '<span class="entry-main">' + esc(m.name) + ' · ' + num(m.calories) + ' kcal · ' + num(m.protein) + 'g P</span>' +
-          '<button class="icon-btn" title="edit">✏️</button>' +
-          '<button class="icon-btn" title="delete">✕</button></li>');
-        li.querySelector('[title=edit]').addEventListener('click', function () { editMeal(m); });
-        li.querySelector('[title=delete]').addEventListener('click', function () {
-          Store.deleteMeal(m.id); toast('food removed'); render();
-        });
-        foodLogList.appendChild(li);
-      });
-      macCard.appendChild(foodLogFold);
-    }
-
-    macCard.appendChild(el('<button class="link-btn" id="openMacroHistory">📊 see your macros over time</button>'));
-    macCard.querySelector('#openMacroHistory').addEventListener('click', function () { setView('macroHistory'); });
-    macCard.appendChild(el('<button class="link-btn" id="openFoodDatabase">🍽️ your food list</button>'));
-    macCard.querySelector('#openFoodDatabase').addEventListener('click', function () { setView('foodDatabase'); });
-
-    var mFormWrap = el('<div id="foodFormWrap" style="display:none;margin-top:14px"></div>');
-    mFormWrap.innerHTML = foodFormHTML();
-    macCard.appendChild(mFormWrap);
-    wrap.appendChild(macCard);
-
-    // ---- fit check (unordered weekly movement checklist) ----
-    var slots = Plans.fillWeekSlots(Store.workoutsThisWeek());
-    var restTaken = Store.restDaysTakenThisWeek();
-
-    var lineupCard = el('<div class="card"></div>');
-    lineupCard.appendChild(el('<div class="card-head"><h3>fit check 💪</h3>' +
-      '<button class="btn small" id="toggleWorkoutForm">+ log</button></div>'));
-    lineupCard.appendChild(el('<p class="vibe-note">hit each once, any order, whenever works 🎲</p>'));
-
-    var lineupList = el('<ul class="mini-list lineup-list"></ul>');
-    slots.forEach(function (slot) {
-      var li;
-      if (slot.workout) {
-        li = el('<li class="lineup-row done"><span class="lineup-check">✓</span>' +
-          '<div class="lineup-mid"><div class="lineup-label">' + slot.emoji + ' ' + esc(slot.label) + '</div>' +
-          '<div class="muted small">done — ' + esc(slot.workout.name || slot.workout.type) + '</div></div></li>');
-      } else {
-        li = el('<li class="lineup-row"><span class="lineup-check">○</span>' +
-          '<div class="lineup-mid"><div class="lineup-label">' + slot.emoji + ' ' + esc(slot.label) + '</div>' +
-          '<div class="muted small">' + esc(slot.detail) + '</div></div>' +
-          '<button class="lineup-add" data-preset="' + esc(slot.preset) + '" title="log a ' + esc(slot.label) + ' workout">+</button></li>');
-      }
-      lineupList.appendChild(li);
-    });
-    // "done" for this slot means a rest day was taken THIS WEEK, same as
-    // every other slot staying checked all week once satisfied — not just
-    // today, or the checkmark would flip back off the very next morning
-    // even though the week's rest day was already used.
-    var restToday = Store.isRestDay(today);
-    var restDoneThisWeek = restTaken > 0;
-    var restLabel = restToday ? 'taken today ✓' : (restDoneThisWeek ? 'taken this week ✓' : '');
-    var restLi = el('<li class="lineup-row' + (restDoneThisWeek ? ' done' : '') + '">' +
-      '<button class="lineup-check rest-check" title="toggle rest day">' + (restDoneThisWeek ? '✓' : '○') + '</button>' +
-      '<div class="lineup-mid"><div class="lineup-label">😴 rest day' +
-      (restLabel ? '<span class="muted small"> — ' + restLabel + '</span>' : '') + '</div></div></li>');
-    restLi.querySelector('.rest-check').addEventListener('click', function () {
-      Store.toggleRestDay(today);
-      render();
-    });
-    lineupList.appendChild(restLi);
-    lineupCard.appendChild(lineupList);
-
-    lineupCard.appendChild(el('<button class="link-btn" id="openExercises">📈 track your exercise numbers</button>'));
-    lineupCard.querySelector('#openExercises').addEventListener('click', function () { setView('exercises'); });
-
-    var weekWorkouts = Store.workoutsThisWeek().slice().sort(function (a, b) { return b.date.localeCompare(a.date); });
-    if (weekWorkouts.length) {
-      var workoutLogFold = el('<details class="fold" style="margin-top:14px"></details>');
-      workoutLogFold.innerHTML = '<summary>this week’s fit log 📋</summary><div class="fold-body"><ul class="entry-list" id="workoutLogList" style="margin-top:12px"></ul></div>';
-      var workoutLogList = workoutLogFold.querySelector('#workoutLogList');
-      weekWorkouts.forEach(function (w) {
-        var shortDate = new Date(w.date + 'T00:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-        var li = el('<li>' +
-          '<span class="entry-main">' + esc(shortDate) + ' · ' + esc(w.name || w.type) + ' · ' + num(w.durationMin) + ' min · ' + esc(w.intensity) + '</span>' +
-          '<button class="icon-btn" title="edit">✏️</button>' +
-          '<button class="icon-btn" title="delete">✕</button></li>');
-        li.querySelector('[title=edit]').addEventListener('click', function () { editWorkout(w); });
-        li.querySelector('[title=delete]').addEventListener('click', function () {
-          Store.deleteWorkout(w.id); toast('workout removed'); render();
-        });
-        workoutLogList.appendChild(li);
-      });
-      lineupCard.appendChild(workoutLogFold);
-    }
-
-    var wFormWrap = el('<div id="workoutFormWrap" style="display:none;margin-top:14px"></div>');
-    wFormWrap.innerHTML = workoutFormHTML();
-    lineupCard.appendChild(wFormWrap);
-    wrap.appendChild(lineupCard);
-
-    function openWorkoutForm(presetType) {
-      if (presetType) {
-        var sel = wFormWrap.querySelector('select[name=type]');
-        if (sel) sel.value = presetType;
-      }
-      wFormWrap.style.display = 'block';
-      wFormWrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
-    lineupCard.querySelectorAll('.lineup-add').forEach(function (b) {
-      b.addEventListener('click', function () { openWorkoutForm(b.dataset.preset); });
-    });
-
-    // ---- edit helpers: pre-fill + open the relevant form ----
-    function editWorkout(w) {
-      editingWorkoutId = w.id;
-      var f = wFormWrap.querySelector('#wForm');
-      f.date.value = w.date || Store.todayISO();
-      f.name.value = w.name || '';
-      f.type.value = w.type;
-      f.durationMin.value = w.durationMin;
-      f.intensity.value = w.intensity;
-      f.notes.value = w.notes || '';
-      wFormWrap.querySelector('button[type=submit]').textContent = 'save changes';
-      wFormWrap.style.display = 'block';
-      wFormWrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
-    function editMeal(m) {
-      editingMealId = m.id;
-      var f = mFormWrap.querySelector('#mForm');
-      f.date.value = m.date || Store.todayISO();
-      f.name.value = m.name || '';
-      f.calories.value = num(m.calories);
-      f.protein.value = num(m.protein);
-      f.carbs.value = num(m.carbs);
-      f.fat.value = num(m.fat);
-      mFormWrap.querySelector('button[type=submit]').textContent = 'save changes';
-      mFormWrap.style.display = 'block';
-      mFormWrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
-
-    // ---- wire toggles + forms ----
-    lineupCard.querySelector('#toggleWorkoutForm').addEventListener('click', function () {
-      var showing = wFormWrap.style.display !== 'none';
-      if (showing) {
-        editingWorkoutId = null;
-        wFormWrap.querySelector('button[type=submit]').textContent = 'log workout';
-        clearFormDraft('workout');
-      }
-      wFormWrap.style.display = showing ? 'none' : 'block';
-      if (!showing) wFormWrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    });
-    macCard.querySelector('#toggleFoodForm').addEventListener('click', function () {
-      var showing = mFormWrap.style.display !== 'none';
-      if (showing) {
-        editingMealId = null;
-        mFormWrap.querySelector('button[type=submit]').textContent = 'log food';
-        clearFormDraft('food');
-      }
-      mFormWrap.style.display = showing ? 'none' : 'block';
-      if (!showing) mFormWrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    });
-
-    // ---- draft persistence: keep whatever's typed if the app gets
-    // backgrounded and reloaded mid-entry, instead of silently clearing it ----
-    function wireDraft(kind, formWrap, fieldNames, editingIdGetter, editingIdSetter) {
-      // scoped to formWrap (not the <form>) and by plain attribute selector,
-      // not form[name] — some fields (like the food search box) live outside
-      // the <form> tag itself, linked via form="", and that cross-element
-      // association doesn't reliably resolve while the tree is still
-      // detached (i.e. exactly when this runs, before render() inserts it).
-      // The 'input' listener is on formWrap for the same reason: the search
-      // box isn't a DOM descendant of <form> (only form-attribute-linked to
-      // it), so it never bubbles an input event up through the form itself —
-      // typing a food name and switching apps before touching another field
-      // saved nothing at all. Listening on the wrapper catches every field.
-      function fieldEl(n) { return formWrap.querySelector('[name="' + n + '"]'); }
-      function save() {
-        var fields = {};
-        fieldNames.forEach(function (n) { var f = fieldEl(n); fields[n] = f ? f.value : ''; });
-        saveFormDraft(kind, {
-          editingId: editingIdGetter(),
-          submitLabel: formWrap.querySelector('button[type=submit]').textContent,
-          fields: fields
-        });
-      }
-      formWrap.addEventListener('input', save);
-      var draft = loadFormDraft(kind);
-      if (draft) {
-        editingIdSetter(draft.editingId || null);
-        formWrap.querySelector('button[type=submit]').textContent = draft.submitLabel || formWrap.querySelector('button[type=submit]').textContent;
-        fieldNames.forEach(function (n) { var f = fieldEl(n); if (f && draft.fields[n] != null) f.value = draft.fields[n]; });
-        formWrap.style.display = 'block';
-      }
-    }
-    wireDraft('workout', wFormWrap, ['date', 'name', 'type', 'durationMin', 'intensity', 'notes'],
-      function () { return editingWorkoutId; }, function (v) { editingWorkoutId = v; });
-    wireDraft('food', mFormWrap, ['date', 'name', 'calories', 'protein', 'carbs', 'fat'],
-      function () { return editingMealId; }, function (v) { editingMealId = v; });
-    wireWorkoutForm(wFormWrap, function () { clearFormDraft('workout'); render(); });
-    wireFoodForm(mFormWrap, function () { clearFormDraft('food'); render(); });
-
+    wrap.appendChild(fuelCard(t));
+    wrap.appendChild(fitCard());
     return wrap;
   };
 
@@ -819,387 +893,231 @@
     return wrap;
   };
 
-  // ==== QUESTS =======================================================
-  function deadlineTag(deadline, verb) {
-    verb = verb || 'due';
-    if (!deadline) return '';
-    var days = Formulas.daysUntil(deadline);
-    var label, cls;
-    if (days < 0) { label = 'overdue ' + Math.abs(days) + 'd 💀 no judgment but do it'; cls = 'over'; }
-    else if (days === 0) { label = verb + ' today 🚨'; cls = 'urgent'; }
-    else if (days === 1) { label = verb + ' tomorrow ⏰'; cls = 'urgent'; }
-    else if (days <= 3) { label = days + 'd left — crunch time ⏰'; cls = 'soon'; }
-    else {
-      label = verb + ' ' + new Date(deadline + 'T00:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) +
-        ' · ' + days + 'd left';
-      cls = 'ok';
-    }
-    return '<span class="deadline-tag ' + cls + '">' + label + '</span>';
-  }
+  // ==== LISTS (shopping list + notes) ====================================
+  var listsTab = 'shopping';
+  var focusNoteId = null;
 
-  var FREQ_OPTIONS = [
-    { value: 'daily', label: 'daily' },
-    { value: '2', label: '2×/week' },
-    { value: '3', label: '3×/week' },
-    { value: '4', label: '4×/week' },
-    { value: '5', label: '5×/week' },
-    { value: '6', label: '6×/week' }
-  ];
+  function shoppingPanel() {
+    var wrap = el('<div class="stack"></div>');
+    var items = Store.state.shoppingList;
+    var open = items.filter(function (i) { return !i.done; });
+    var done = items.filter(function (i) { return i.done; });
 
-  function effectiveDeadline(q) { return q.recurring ? q.endDate : q.deadline; }
-  function isOpenQuest(q, today) {
-    return q.recurring ? q.endDate >= today : !q.done;
-  }
-  function byDeadlineSoonest(a, b) {
-    var da = effectiveDeadline(a), db = effectiveDeadline(b);
-    if (!da && !db) return 0;
-    if (!da) return 1;
-    if (!db) return -1;
-    return da.localeCompare(db);
-  }
-
-  views.quests = function () {
-    var wrap = el('<section class="stack"></section>');
-    wrap.appendChild(el('<div class="hello"><h1>quests 🗺️</h1>' +
-      '<p class="muted">the stuff you actually need to do — health first, side stuff after</p></div>'));
-
-    var selectedLevel = 3;
-    var selectedType = 'health';
-    var selectedKind = 'oneoff';
-    var selectedFreq = 'daily';
-    var editingQuestId = null;
-
-    // --- add form ---
-    var addCard = el('<div class="card"></div>');
-    addCard.innerHTML =
-      '<h3>new quest ✨</h3>' +
-      '<div class="seg" id="typeSeg">' +
-        '<button type="button" class="seg-btn type-health active" data-type="health">health quest</button>' +
-        '<button type="button" class="seg-btn type-side" data-type="side">side quest</button>' +
-      '</div>' +
-      '<div class="seg" id="kindSeg">' +
-        '<button type="button" class="seg-btn active" data-kind="oneoff">one-off</button>' +
-        '<button type="button" class="seg-btn" data-kind="recurring">recurring</button>' +
-      '</div>' +
-      '<form id="qForm" class="form-grid" onsubmit="return false">' +
-        '<label class="wide">what’s the task?<input name="name" placeholder="e.g. book the dentist 🦷" autocomplete="off" required></label>' +
-        '<div class="wide" id="oneoffFields"><label class="wide">deadline (optional)<span class="date-wrap"><input name="deadline" type="date"></span></label></div>' +
-        '<div class="wide form-grid" id="recurringFields" style="display:none;padding:0">' +
-          '<label>how often<select name="freq">' +
-            FREQ_OPTIONS.map(function (f) { return '<option value="' + f.value + '">' + f.label + '</option>'; }).join('') +
-          '</select></label>' +
-          '<label>ends by<span class="date-wrap"><input name="endDate" type="date"></span></label>' +
-        '</div>' +
-      '</form>' +
-      '<div class="recent-label" style="margin-top:8px">how much are you dreading it? 😬</div>' +
-      '<div class="annoyance-grid" id="annoyanceGrid"></div>' +
-      '<div class="quest-preview" id="questPreview"></div>' +
-      '<button class="btn primary wide" id="qAdd" type="button" style="margin-top:10px">add it to the list</button>';
-
-    addCard.querySelectorAll('#typeSeg .seg-btn').forEach(function (b) {
-      b.addEventListener('click', function () {
-        selectedType = b.dataset.type;
-        addCard.querySelectorAll('#typeSeg .seg-btn').forEach(function (x) { x.classList.toggle('active', x === b); });
-        renderGrid();
-        updatePreview();
-      });
-    });
-
-    var oneoffFields = addCard.querySelector('#oneoffFields');
-    var recurringFields = addCard.querySelector('#recurringFields');
-    addCard.querySelectorAll('#kindSeg .seg-btn').forEach(function (b) {
-      b.addEventListener('click', function () {
-        selectedKind = b.dataset.kind;
-        addCard.querySelectorAll('#kindSeg .seg-btn').forEach(function (x) { x.classList.toggle('active', x === b); });
-        oneoffFields.style.display = selectedKind === 'oneoff' ? '' : 'none';
-        recurringFields.style.display = selectedKind === 'recurring' ? '' : 'none';
-        updatePreview();
-      });
-    });
-    addCard.querySelector('select[name=freq]').addEventListener('change', function (e) {
-      selectedFreq = e.target.value;
-      updatePreview();
-    });
-
-    var annGrid = addCard.querySelector('#annoyanceGrid');
-    var preview = addCard.querySelector('#questPreview');
-    function renderGrid() {
-      annGrid.innerHTML = '';
-      Formulas.ANNOYANCE.forEach(function (a) {
-        var b = el('<button type="button" class="annoyance-btn' + (a.key === selectedLevel ? ' active' : '') +
-          (a.key === 0 ? ' reminder-tile' : '') +
-          '"><span>' + esc(a.label) + '</span></button>');
-        b.addEventListener('click', function () { selectedLevel = a.key; renderGrid(); updatePreview(); });
-        annGrid.appendChild(b);
-      });
-    }
-    // only recurring quests get a preview line — the streak cadence isn't
-    // shown anywhere else until you've actually started checking in.
-    function updatePreview() {
-      if (selectedKind === 'oneoff') { preview.innerHTML = ''; return; }
-      var cadence = selectedFreq === 'daily' ? 'every day' : selectedFreq + 'x a week';
-      preview.innerHTML = 'check in ' + cadence + ' to build a streak 🔥';
-    }
-    renderGrid(); updatePreview();
-
-    var qAddBtn = addCard.querySelector('#qAdd');
-    qAddBtn.addEventListener('click', function () {
-      var f = addCard.querySelector('#qForm');
-      var name = f.name.value.trim();
-      if (!name) { toast('gimme a task first bestie 😌'); return; }
-      var isReminder = !selectedLevel;
-      if (editingQuestId) {
-        var patch = { name: name, type: selectedType, annoyance: selectedLevel };
-        if (selectedKind === 'oneoff') {
-          patch.deadline = f.deadline.value || null;
-        } else {
-          if (!f.endDate.value) { toast('give it an end date bestie 😌'); return; }
-          patch.frequency = selectedFreq === 'daily' ? 'daily' : Number(selectedFreq);
-          patch.endDate = f.endDate.value;
-        }
-        Store.updateQuest(editingQuestId, patch);
-        toast('quest updated ✓');
-        editingQuestId = null;
-        qAddBtn.textContent = 'add it to the list';
-      } else if (selectedKind === 'oneoff') {
-        Store.addQuest(name, selectedLevel, selectedType, f.deadline.value || null);
-        toast(isReminder ? 'noted — just a nudge 🔔' : 'added — future you says thanks ✨');
-      } else {
-        if (!f.endDate.value) { toast('give it an end date bestie 😌'); return; }
-        Store.addRecurringQuest(name, selectedLevel, selectedType, selectedFreq === 'daily' ? 'daily' : Number(selectedFreq), f.endDate.value);
-        toast(isReminder ? 'locked in as a recurring nudge 🔔' : 'locked in — let’s build that streak ✨');
-      }
+    var card = el('<div class="card"></div>');
+    card.innerHTML =
+      '<form id="shopForm" class="search-row" autocomplete="off">' +
+      '<input name="item" placeholder="add an item (or a few, comma separated)" autocomplete="off" enterkeyhint="done">' +
+      '<button class="btn primary small" type="submit">add</button></form>';
+    card.querySelector('#shopForm').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var v = ev.target.item.value;
+      var names = v.split(/[,\n]/).map(function (s) { return s.trim(); }).filter(Boolean);
+      if (!names.length) return;
+      names.forEach(function (n) { Store.addShopItem(n); });
       render();
+      var inp = viewEl.querySelector('#shopForm input');
+      if (inp) inp.focus();
     });
 
-    qAddBtn.insertAdjacentHTML('afterend',
-      '<button type="button" class="btn small" id="qCancel" style="margin-top:8px;display:none">cancel edit</button>');
-    var qCancelBtn = addCard.querySelector('#qCancel');
-    function resetQuestForm() {
-      editingQuestId = null;
-      selectedKind = 'oneoff'; selectedType = 'health'; selectedLevel = 3;
-      addCard.querySelectorAll('#typeSeg .seg-btn').forEach(function (x) { x.classList.toggle('active', x.dataset.type === 'health'); });
-      addCard.querySelectorAll('#kindSeg .seg-btn').forEach(function (x) {
-        x.classList.toggle('active', x.dataset.kind === 'oneoff'); x.disabled = false;
+    // usual items you've added before and that aren't on the list right now
+    var onList = {};
+    open.forEach(function (i) { onList[i.name.toLowerCase()] = true; });
+    var usuals = Store.state.shopHistory.filter(function (n) { return !onList[n.toLowerCase()]; }).slice(0, 12);
+    if (usuals.length) {
+      card.appendChild(el('<div class="recent-label" style="margin-top:12px">your usual stuff — tap to add 🛒</div>'));
+      var chips = el('<div class="recent-chips" style="margin-bottom:0"></div>');
+      usuals.forEach(function (n) {
+        var chip = el('<button type="button" class="chip">' + esc(n) + '</button>');
+        chip.addEventListener('click', function () { Store.addShopItem(n); render(); });
+        chips.appendChild(chip);
       });
-      oneoffFields.style.display = ''; recurringFields.style.display = 'none';
-      addCard.querySelector('#qForm').reset();
-      renderGrid(); updatePreview();
-      qAddBtn.textContent = 'add it to the list';
-      qCancelBtn.style.display = 'none';
+      card.appendChild(chips);
     }
-    qCancelBtn.addEventListener('click', resetQuestForm);
+    wrap.appendChild(card);
 
-    function editQuest(q) {
-      editingQuestId = q.id;
-      selectedType = q.type;
-      selectedKind = q.recurring ? 'recurring' : 'oneoff';
-      selectedLevel = q.annoyance || null;
-      if (q.recurring) selectedFreq = q.frequency === 'daily' ? 'daily' : String(q.frequency);
-
-      addCard.querySelectorAll('#typeSeg .seg-btn').forEach(function (x) { x.classList.toggle('active', x.dataset.type === selectedType); });
-      addCard.querySelectorAll('#kindSeg .seg-btn').forEach(function (x) {
-        x.classList.toggle('active', x.dataset.kind === selectedKind);
-        x.disabled = true; // kind can't change mid-edit — too structurally different to convert safely
+    function row(i) {
+      var li = el('<li class="shop-item' + (i.done ? ' done' : '') + '">' +
+        '<button class="checkin-btn' + (i.done ? ' done-today' : ' primary') + '" title="toggle">✓</button>' +
+        '<span class="entry-main">' + esc(i.name) + '</span>' +
+        '<button class="icon-btn del" title="remove">✕</button></li>');
+      function toggle() { Store.toggleShopItem(i.id); render(); }
+      li.querySelector('.checkin-btn').addEventListener('click', function (e) { e.stopPropagation(); toggle(); });
+      li.querySelector('.entry-main').addEventListener('click', toggle);
+      li.querySelector('.del').addEventListener('click', function (e) {
+        e.stopPropagation(); Store.deleteShopItem(i.id); render();
       });
-      oneoffFields.style.display = selectedKind === 'oneoff' ? '' : 'none';
-      recurringFields.style.display = selectedKind === 'recurring' ? '' : 'none';
-
-      var f = addCard.querySelector('#qForm');
-      f.name.value = q.name;
-      if (q.recurring) {
-        addCard.querySelector('select[name=freq]').value = selectedFreq;
-        f.endDate.value = q.endDate;
-      } else {
-        f.deadline.value = q.deadline || '';
-      }
-
-      renderGrid();
-      updatePreview();
-      qAddBtn.textContent = 'save changes';
-      qCancelBtn.style.display = '';
-      addCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-
-    // --- lists ---
-    function oneOffItem(q) {
-      var pillHTML = q.annoyance ? '' : '<span class="pill reminder">🔔</span>';
-      var li = el('<li class="quest-item' + (q.done ? ' done' : '') + '">' +
-        '<div class="quest-mid clickable" title="tap to mark done"><div class="quest-name">' + esc(q.name) + '</div>' +
-        '<div class="quest-vibe">' + (q.done ? '' : deadlineTag(q.deadline)) + '</div></div>' +
-        '<div class="quest-actions">' + pillHTML +
-        '<button class="icon-btn" title="edit">✏️</button>' +
-        '<button class="icon-btn del" title="delete">✕</button></div></li>');
-      li.querySelector('.quest-mid').addEventListener('click', function () {
-        var nowDone = Store.toggleQuest(q.id);
-        var doneMsg = pickRandom(q.annoyance ? QUEST_DONE_MSGS : QUEST_DONE_FREE_MSGS);
-        toast(nowDone ? doneMsg : 'back on the list 🫡');
-        render();
-      });
-      li.querySelector('[title=edit]').addEventListener('click', function () { editQuest(q); });
-      li.querySelector('.del').addEventListener('click', function () { Store.deleteQuest(q.id); render(); });
       return li;
     }
 
-    function recurringItem(q) {
-      var freqLabel = q.frequency === 'daily' ? 'daily' : q.frequency + '×/week';
-      var streak = Store.questStreak(q);
-      var streakUnit = q.frequency === 'daily' ? 'd' : 'wk';
-      var today = Store.todayISO();
-      var finished = q.endDate < today;
-      var doneToday = q.checkins.indexOf(today) !== -1;
-      var deadlineHTML = finished
-        ? '<span class="deadline-tag ok">ended ' + new Date(q.endDate + 'T00:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + '</span>'
-        : deadlineTag(q.endDate, 'ends');
-      var checkinTitle = finished ? 'period ended' : (doneToday ? 'done today' : 'check in');
-      var checkinClass = finished ? 'finished' : (doneToday ? 'done-today' : 'primary');
-      var li = el('<li class="quest-item recurring">' +
-        '<span class="streak-badge">' + (streak > 0 ? '🔥' : '🔁') + '</span>' +
-        '<div class="quest-mid"><div class="quest-name">' + esc(q.name) + '</div>' +
-        '<div class="quest-vibe"><span>' + freqLabel + (streak > 0 ? ' · ' + streak + streakUnit + ' streak' : '') + '</span>' +
-        deadlineHTML + '</div></div>' +
-        '<div class="quest-actions"><button class="checkin-btn ' + checkinClass + '" title="' + checkinTitle + '"' +
-        (finished || doneToday ? ' disabled' : '') + '>✓</button>' +
-        '<button class="icon-btn" title="edit">✏️</button>' +
-        '<button class="icon-btn del" title="delete">✕</button></div></li>');
-      var checkinBtn = li.querySelector('.checkin-btn');
-      if (checkinBtn) {
-        checkinBtn.addEventListener('click', function () {
-          Store.checkInQuest(q.id);
-          toast(pickRandom(CHECKIN_MSGS));
-          render();
-        });
-      }
-      li.querySelector('[title=edit]').addEventListener('click', function () { editQuest(q); });
-      li.querySelector('.del').addEventListener('click', function () { Store.deleteQuest(q.id); render(); });
-      return li;
-    }
-
-    function questSection(title, list, emptyMsg) {
-      var card = el('<div class="card"></div>');
-      card.appendChild(el('<h3>' + title + '</h3>'));
-      if (!list.length) {
-        card.appendChild(el('<p class="muted">' + emptyMsg + '</p>'));
+    var listCard = el('<div class="card"></div>');
+    listCard.appendChild(el('<div class="card-head"><h3>shopping list 🛒</h3></div>'));
+    if (!open.length && !done.length) {
+      listCard.appendChild(el('<p class="muted">nothing on the list — add something above 👆</p>'));
+    } else {
+      if (open.length) {
+        var ul = el('<ul class="entry-list"></ul>');
+        open.forEach(function (i) { ul.appendChild(row(i)); });
+        listCard.appendChild(ul);
       } else {
-        var ul = el('<ul class="quest-list"></ul>');
-        list.forEach(function (q) { ul.appendChild(q.recurring ? recurringItem(q) : oneOffItem(q)); });
-        card.appendChild(ul);
+        listCard.appendChild(el('<p class="muted">all done — nice 💅</p>'));
       }
-      return card;
+      if (done.length) {
+        listCard.appendChild(el('<div class="quick-label">in the cart (' + done.length + ')</div>'));
+        var dul = el('<ul class="entry-list"></ul>');
+        done.forEach(function (i) { dul.appendChild(row(i)); });
+        listCard.appendChild(dul);
+        var clearBtn = el('<button class="link-btn" style="margin-top:12px">clear checked items</button>');
+        clearBtn.addEventListener('click', function () { Store.clearDoneShopItems(); render(); });
+        listCard.appendChild(clearBtn);
+      }
     }
+    wrap.appendChild(listCard);
+    return wrap;
+  }
 
-    var today = Store.todayISO();
-    var openHealth = Store.state.quests
-      .filter(function (q) { return (q.type || 'health') === 'health' && isOpenQuest(q, today); })
-      .sort(byDeadlineSoonest);
-    var openSide = Store.state.quests
-      .filter(function (q) { return q.type === 'side' && isOpenQuest(q, today); })
-      .sort(byDeadlineSoonest);
-    var finished = Store.state.quests
-      .filter(function (q) { return !isOpenQuest(q, today); })
-      .sort(function (a, b) { return (effectiveDeadline(b) || b.date || '').localeCompare(effectiveDeadline(a) || a.date || ''); });
+  function notesPanel() {
+    var wrap = el('<div class="stack"></div>');
+    var addBtn = el('<button class="btn primary wide">+ new note</button>');
+    addBtn.addEventListener('click', function () { focusNoteId = Store.addNote(); render(); });
+    wrap.appendChild(addBtn);
 
-    wrap.appendChild(questSection('health quests 🩺', openHealth, 'nothing pending — all caught up, slay 💅'));
-    wrap.appendChild(questSection('side quests 📎', openSide, 'no side quests queued up right now'));
-
-    if (finished.length) {
-      wrap.appendChild(questSection('handled 💅', finished, ''));
+    var notes = Store.state.notes.slice().sort(function (a, b) { return (b.updated || 0) - (a.updated || 0); });
+    if (!notes.length) {
+      wrap.appendChild(el('<div class="card"><p class="muted">no notes yet — jot anything down: ideas, reminders, things to ask the doctor 📝</p></div>'));
     }
-    wrap.appendChild(addCard);
+    notes.forEach(function (n) {
+      var card = el('<div class="card note-card"></div>');
+      card.innerHTML =
+        '<input class="note-title" placeholder="title" autocomplete="off" value="' + esc(n.title) + '">' +
+        '<textarea class="note-body" placeholder="write something…"></textarea>' +
+        '<div class="note-foot"><span class="muted small">edited ' + esc(new Date(n.updated || Date.now()).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })) + '</span>' +
+        '<button class="link-btn">delete</button></div>';
+      var titleEl = card.querySelector('.note-title');
+      var bodyEl = card.querySelector('.note-body');
+      bodyEl.value = n.body || '';
+      function autosize() { bodyEl.style.height = 'auto'; bodyEl.style.height = Math.max(90, bodyEl.scrollHeight) + 'px'; }
+      var timer = null;
+      function saveSoon() {
+        clearTimeout(timer);
+        timer = setTimeout(function () { Store.updateNote(n.id, { title: titleEl.value, body: bodyEl.value }); }, 300);
+      }
+      // flush right away if the app gets backgrounded mid-typing
+      function flush() { clearTimeout(timer); Store.updateNote(n.id, { title: titleEl.value, body: bodyEl.value }); }
+      titleEl.addEventListener('input', saveSoon);
+      bodyEl.addEventListener('input', function () { autosize(); saveSoon(); });
+      titleEl.addEventListener('blur', flush);
+      bodyEl.addEventListener('blur', flush);
+      card.querySelector('.link-btn').addEventListener('click', function () {
+        if (!(titleEl.value.trim() || bodyEl.value.trim()) || confirm('Delete this note?')) {
+          clearTimeout(timer); Store.deleteNote(n.id); render();
+        }
+      });
+      wrap.appendChild(card);
+      setTimeout(autosize, 0);
+      if (focusNoteId === n.id) { setTimeout(function () { titleEl.focus(); }, 0); }
+    });
+    focusNoteId = null;
+    return wrap;
+  }
+
+  views.lists = function () {
+    var wrap = el('<section class="stack"></section>');
+    wrap.appendChild(el('<div class="hello"><h1>lists 📝</h1><p class="muted">shopping + notes</p></div>'));
+    var seg = el('<div class="seg" style="margin-bottom:0">' +
+      '<button type="button" class="seg-btn' + (listsTab === 'shopping' ? ' active' : '') + '" data-tab="shopping">🛒 shopping</button>' +
+      '<button type="button" class="seg-btn' + (listsTab === 'notes' ? ' active' : '') + '" data-tab="notes">📝 notes</button></div>');
+    seg.querySelectorAll('.seg-btn').forEach(function (b) {
+      b.addEventListener('click', function () { listsTab = b.dataset.tab; render(); });
+    });
+    wrap.appendChild(seg);
+    wrap.appendChild(listsTab === 'notes' ? notesPanel() : shoppingPanel());
     return wrap;
   };
 
-  // ==== TRACKER (cycle tracker + budget tracker) =========================
-  function budgetMetricCard(label, spent, limit) {
-    var pct = limit > 0 ? Math.round((spent / limit) * 100) : 0;
-    var barPct = Math.min(100, pct);
-    var over = spent > limit * 1.05;
-    var c = el('<div class="metric"></div>');
-    c.innerHTML =
-      '<div class="metric-top"><span class="metric-label">' + esc(label) + '</span>' +
-      '<span class="metric-pct' + (over ? ' over' : '') + '">' + pct + '%</span></div>' +
-      '<div class="metric-val">$' + Math.round(spent) + ' <span class="muted">/ $' + Math.round(limit) + '</span></div>' +
-      '<div class="bar"><div class="bar-fill' + (over ? ' over' : '') + '" style="width:' + barPct + '%"></div></div>';
-    return c;
+  // ==== TRACKER (cycle tracker) ===========================================
+  function daysBetween(aISO, bISO) {
+    return Math.round((new Date(bISO + 'T00:00:00') - new Date(aISO + 'T00:00:00')) / 86400000);
   }
-
-  function expenseFormHTML() {
-    var opts = Store.state.budgetCategories.map(function (c) {
-      return '<option value="' + c.id + '">' + esc(c.name) + '</option>';
-    }).join('');
-    return '<h3 style="margin-top:2px">log an expense</h3>' +
-      '<form id="eForm" class="form-grid">' +
-      '<label class="wide">category<select name="categoryId" required>' + opts + '</select></label>' +
-      '<label>amount ($)<input name="amount" type="number" min="0" step="0.01" required></label>' +
-      '<label>date<span class="date-wrap"><input name="date" type="date" value="' + Store.todayISO() + '" max="' + Store.todayISO() + '" required></span></label>' +
-      '<label class="wide">note (optional)<input name="note" placeholder="e.g. groceries"></label>' +
-      '<button class="btn primary wide" type="submit">log expense</button>' +
-      '</form>';
+  function addDaysISO(iso, n) {
+    var d = new Date(iso + 'T00:00:00');
+    d.setDate(d.getDate() + n);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   }
+  function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
 
-  function budgetTrackerCard() {
-    var card = el('<div class="card"></div>');
-    card.appendChild(el('<div class="card-head"><h3>budget 💵</h3></div>'));
+  // everything shown about the cycle is derived from what's actually been
+  // logged — nothing here is hard-coded copy about how "settled" it is.
+  function cycleInsights(summary, today) {
+    var periods = summary.periods; // newest first
+    if (!periods.length) return null;
+    var last = periods[0];
+    var lens = summary.cycleLengths.slice(-6);
+    var n = lens.length;
+    var onPeriod = Store.isPeriodDay(today);
+    var dayNum = Math.max(1, daysBetween(last.start, today) + 1);
+    var lines = [];
 
-    var categories = Store.state.budgetCategories;
-    var summary = Store.budgetSummary();
-    if (!categories.length) {
-      card.appendChild(el('<p class="muted">no budget categories yet — add one below 👇</p>'));
-    } else {
-      var grid = el('<div class="metric-grid"></div>');
-      summary.forEach(function (c) { grid.appendChild(budgetMetricCard(c.name, c.spent, c.monthlyLimit)); });
-      card.appendChild(grid);
+    lines.push('last period: ' + prettyDate(last.start) +
+      (last.length > 1 ? ' – ' + prettyDate(last.end) : '') + ' (' + plural(last.length, 'day') + ')');
 
-      var recentExpenses = Store.state.expenses.slice().sort(function (a, b) { return b.date.localeCompare(a.date); }).slice(0, 20);
-      if (recentExpenses.length) {
-        var catById = {};
-        categories.forEach(function (c) { catById[c.id] = c.name; });
-        var fold = el('<details class="fold" style="margin-top:14px"></details>');
-        fold.innerHTML = '<summary>recent expenses 📋</summary><div class="fold-body"><ul class="entry-list" id="expenseList" style="margin-top:12px"></ul></div>';
-        var list = fold.querySelector('#expenseList');
-        recentExpenses.forEach(function (e) {
-          var li = el('<li><span class="entry-main">' + esc(catById[e.categoryId] || 'unknown') + ' · $' + num(e.amount).toFixed(2) +
-            (e.note ? ' · ' + esc(e.note) : '') + ' · ' + prettyDate(e.date) + '</span>' +
-            '<button class="icon-btn del" title="delete">✕</button></li>');
-          li.querySelector('.del').addEventListener('click', function () { Store.deleteExpense(e.id); render(); });
-          list.appendChild(li);
-        });
-        card.appendChild(fold);
-      }
+    var sub = (onPeriod ? 'period day ' : 'cycle day ') + dayNum;
 
-      var eFormWrap = el('<div id="expenseFormWrap" style="display:none;margin-top:14px"></div>');
-      eFormWrap.innerHTML = expenseFormHTML();
-      card.appendChild(eFormWrap);
-      card.appendChild(el('<button class="btn wide" id="toggleExpenseForm" style="margin-top:12px">+ log expense</button>'));
-      var toggleBtn = card.querySelector('#toggleExpenseForm');
-      toggleBtn.addEventListener('click', function () {
-        var showing = eFormWrap.style.display !== 'none';
-        eFormWrap.style.display = showing ? 'none' : 'block';
-        if (!showing) eFormWrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      });
-      eFormWrap.querySelector('#eForm').addEventListener('submit', function (ev) {
-        ev.preventDefault();
-        var f = ev.target;
-        Store.addExpense(f.categoryId.value, f.amount.value, f.date.value, f.note.value.trim());
-        toast('logged ✨');
-        eFormWrap.style.display = 'none';
-        render();
-      });
+    if (periods.length >= 2) {
+      var recentPeriods = periods.slice(0, 6);
+      var avgLen = Math.round(sum(recentPeriods, function (p) { return p.length; }) / recentPeriods.length);
+      lines.push('periods usually last ~' + plural(avgLen, 'day'));
     }
 
-    card.appendChild(el('<button class="link-btn" id="manageBudgetCats" style="margin-top:10px">⚙️ manage budget categories</button>'));
-    card.querySelector('#manageBudgetCats').addEventListener('click', function () { setView('budgetCategories'); });
-    return card;
+    if (!n) {
+      lines.push('log your next period to see your average cycle length and a next-period estimate');
+      return { lines: lines, subtitle: sub };
+    }
+
+    var avg = Math.round(sum(lens, function (x) { return x; }) / n);
+    var min = Math.min.apply(null, lens), max = Math.max.apply(null, lens);
+    var spread = max - min;
+    var cycleLine = n === 1
+      ? 'your cycle so far: ' + avg + ' days (1 cycle logged — the estimate sharpens with each one)'
+      : 'avg cycle: ~' + avg + ' days (range ' + min + '–' + max + ', ' + (n < 3 ? 'only ' : 'last ') + plural(n, 'cycle') + ')';
+    lines.push(cycleLine);
+    if (n >= 3) {
+      lines.push(spread <= 4 ? 'pretty regular — within a few days each time'
+        : spread <= 9 ? 'some natural variation — about ' + spread + ' days between your shortest and longest'
+        : 'varies a lot cycle to cycle — about ' + spread + ' days between shortest and longest');
+    }
+
+    var win = n === 1 ? 3 : Math.min(7, Math.max(2, Math.ceil(spread / 2)));
+    var next = addDaysISO(last.start, avg);
+    var daysTo = daysBetween(today, next);
+    if (daysTo > 1) {
+      lines.push('next period expected around ' + prettyDate(next) + ' (in ' + daysTo + ' days, give or take ' + win + ')');
+      sub += ' · next period in ~' + daysTo + ' days';
+    } else if (daysTo === 1) {
+      lines.push('next period expected tomorrow (give or take ' + win + ' days)');
+      sub += ' · next period ~tomorrow';
+    } else if (daysTo === 0) {
+      lines.push('next period expected today (give or take ' + win + ' days)');
+      sub += ' · next period due about now';
+    } else {
+      var late = -daysTo;
+      lines.push(late <= win
+        ? 'estimated start was ' + prettyDate(next) + ' — ' + plural(late, 'day') + ' past, still within your usual range'
+        : 'estimated start was ' + prettyDate(next) + ' — ' + plural(late, 'day') + ' past your usual range. If that’s unusual for you, worth mentioning to your doctor');
+      sub += ' · ' + plural(late, 'day') + ' past the estimate';
+    }
+    return { lines: lines, subtitle: sub };
   }
 
   views.tracker = function () {
     var wrap = el('<section class="stack"></section>');
-    wrap.appendChild(el('<div class="hello"><h1>tracker 📋</h1><p class="muted">budget + cycle, all in one place</p></div>'));
-
-    // ---- cycle tracker ----
     var today = Store.todayISO();
     var onPeriodToday = Store.isPeriodDay(today);
     var summary = Store.cyclesSummary();
+    var insights = cycleInsights(summary, today);
+
+    wrap.appendChild(el('<div class="hello"><h1>tracker 🌙</h1><p class="muted">' +
+      esc(insights ? insights.subtitle : 'log your period to start tracking') + '</p></div>'));
+
     var cycleCard = el('<div class="card"></div>');
     cycleCard.appendChild(el('<h3>cycle tracker 🩸</h3>'));
 
@@ -1233,30 +1151,18 @@
       render();
     });
 
-    if (summary.periods.length) {
-      var mostRecent = summary.periods[0];
-      var lines = [];
-      lines.push('last period: ' + prettyDate(mostRecent.start) +
-        (mostRecent.length > 1 ? ' – ' + prettyDate(mostRecent.end) : '') +
-        ' (' + mostRecent.length + ' day' + (mostRecent.length === 1 ? '' : 's') + ')');
-      if (summary.avgCycleLength) {
-        lines.push('avg cycle length: ~' + summary.avgCycleLength + ' days — still stabilizing after birth control, this’ll settle over time');
-        if (summary.nextPredicted) {
-          lines.push('rough next-period estimate: ' + prettyDate(summary.nextPredicted) + ' — a loose guess, not something to plan around yet');
-        }
-      } else {
-        lines.push('log your next period to see average cycle length');
-      }
+    if (insights) {
       var infoBox = el('<div class="floor-note" style="margin-top:10px"></div>');
-      infoBox.innerHTML = lines.map(function (l) { return esc(l); }).join('<br>');
+      infoBox.innerHTML = insights.lines.map(function (l) { return esc(l); }).join('<br>');
       cycleCard.appendChild(infoBox);
 
       var histFold = el('<details class="fold" style="margin-top:12px"></details>');
       histFold.innerHTML = '<summary>all periods 📜</summary><div class="fold-body"><ul class="mini-list" style="margin-top:10px" id="periodHistList"></ul></div>';
       var histList = histFold.querySelector('#periodHistList');
-      summary.periods.slice(0, 12).forEach(function (p) {
+      summary.periods.slice(0, 12).forEach(function (p, i, arr) {
+        var cycleLen = i < arr.length - 1 ? daysBetween(arr[i + 1].start, p.start) : null;
         var li = el('<li><span>' + prettyDate(p.start) + (p.length > 1 ? ' – ' + prettyDate(p.end) : '') + '</span>' +
-          '<span class="pill">' + p.length + 'd</span>' +
+          '<span class="pill">' + p.length + 'd' + (cycleLen ? ' · cycle ' + cycleLen + 'd' : '') + '</span>' +
           '<button class="icon-btn del" title="delete">✕</button></li>');
         li.querySelector('.del').addEventListener('click', function () {
           Store.deletePeriodRange(p.start, p.end);
@@ -1268,120 +1174,7 @@
     } else {
       cycleCard.appendChild(el('<p class="muted small" style="margin-top:10px">nothing logged yet — tap above when it starts 🩸</p>'));
     }
-    // ---- budget tracker ----
-    wrap.appendChild(budgetTrackerCard());
-
     wrap.appendChild(cycleCard);
-
-    return wrap;
-  };
-
-  // ==== BUDGET CATEGORIES (add/edit/delete, reached via a link on the
-  // tracker page, not a tab) =============================================
-  views.budgetCategories = function () {
-    var wrap = el('<section class="stack"></section>');
-    wrap.appendChild(el('<button class="link-btn back-link" id="bcBack">← back to tracker</button>'));
-    wrap.appendChild(el('<div class="hello"><h1>budget categories 💵</h1><p class="muted">set a monthly limit for each one</p></div>'));
-    wrap.querySelector('#bcBack').addEventListener('click', function () { setView('tracker'); });
-
-    var editingId = null;
-    var listCard = el('<div class="card"></div>');
-    var summary = Store.budgetSummary();
-    if (!summary.length) {
-      listCard.appendChild(el('<p class="muted">nothing set up yet — add your first category below 👇</p>'));
-    } else {
-      var ul = el('<ul class="entry-list"></ul>');
-      summary.forEach(function (c) {
-        var li = el('<li><span class="entry-main">' + esc(c.name) + ' · $' + Math.round(c.monthlyLimit) + '/mo</span>' +
-          '<button class="icon-btn" title="edit">✏️</button>' +
-          '<button class="icon-btn del" title="delete">✕</button></li>');
-        li.querySelector('[title=edit]').addEventListener('click', function () { editCategory(c); });
-        li.querySelector('.del').addEventListener('click', function () {
-          if (confirm('Remove “' + c.name + '”? Its logged expenses go with it.')) { Store.deleteBudgetCategory(c.id); render(); }
-        });
-        ul.appendChild(li);
-      });
-      listCard.appendChild(ul);
-    }
-    wrap.appendChild(listCard);
-
-    var formCard = el('<div class="card"></div>');
-    formCard.innerHTML = '<h3 id="bcFormTitle">add a category</h3>' +
-      '<form id="bcForm" class="form-grid">' +
-      '<label class="wide">name<input name="name" placeholder="e.g. groceries" required></label>' +
-      '<label class="wide">monthly limit ($)<input name="limit" type="number" min="0" step="1" required></label>' +
-      '<button class="btn primary wide" type="submit" id="bcSubmit">add category</button>' +
-      '<button type="button" class="btn small" id="bcCancel" style="display:none">cancel edit</button>' +
-      '</form>';
-    wrap.appendChild(formCard);
-    var bcForm = formCard.querySelector('#bcForm');
-    var bcTitle = formCard.querySelector('#bcFormTitle');
-    var bcSubmit = formCard.querySelector('#bcSubmit');
-    var bcCancel = formCard.querySelector('#bcCancel');
-
-    function editCategory(c) {
-      editingId = c.id;
-      bcForm.name.value = c.name;
-      bcForm.limit.value = c.monthlyLimit;
-      bcTitle.textContent = 'edit category';
-      bcSubmit.textContent = 'save changes';
-      bcCancel.style.display = '';
-      formCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-    bcCancel.addEventListener('click', function () {
-      editingId = null;
-      bcForm.reset();
-      bcTitle.textContent = 'add a category';
-      bcSubmit.textContent = 'add category';
-      bcCancel.style.display = 'none';
-    });
-    bcForm.addEventListener('submit', function (ev) {
-      ev.preventDefault();
-      var name = bcForm.name.value.trim();
-      var limit = bcForm.limit.value;
-      if (editingId) {
-        Store.updateBudgetCategory(editingId, { name: name, monthlyLimit: limit });
-        toast('category updated ✓');
-      } else {
-        Store.addBudgetCategory(name, limit);
-        toast('category added ✨');
-      }
-      render();
-    });
-
-    return wrap;
-  };
-
-  // ==== YOU (profile summary + links to your records) ====================
-  views.you = function () {
-    var wrap = el('<section class="stack"></section>');
-    wrap.appendChild(el('<div class="hello"><h1>you 🪞</h1><p class="muted">your profile, records & data 💗</p></div>'));
-
-    var p = Store.state.profile;
-    var t = Formulas.targets(p);
-    var firstName = (p.name || '').trim().split(/\s+/)[0];
-    var profileCard = el('<div class="card"></div>');
-    profileCard.appendChild(el('<div class="card-head"><h3>' + (firstName ? esc(firstName) : 'your profile') +
-      '</h3><button class="btn small" id="editProfile">edit</button></div>'));
-    profileCard.appendChild(el(t
-      ? '<p class="muted small">weight loss: <strong>' + t.minCalories + ' kcal</strong> · maintenance: <strong>' +
-        t.tdee + ' kcal</strong> · protein target: <strong>' + t.protein + 'g</strong></p>'
-      : '<p class="muted small">set up your stats in edit to get daily targets.</p>'));
-    profileCard.querySelector('#editProfile').addEventListener('click', function () { setView('profile'); });
-    wrap.appendChild(profileCard);
-
-    var linksCard = el('<div class="card"></div>');
-    linksCard.appendChild(el('<h3>your records 📈</h3>'));
-    [
-      { label: '📈 exercise numbers', view: 'exercises' },
-      { label: '📊 macros over time', view: 'macroHistory' },
-      { label: '🍽️ your food list', view: 'foodDatabase' }
-    ].forEach(function (l) {
-      var b = el('<button class="link-btn" style="display:block;margin-top:8px">' + l.label + '</button>');
-      b.addEventListener('click', function () { setView(l.view); });
-      linksCard.appendChild(b);
-    });
-    wrap.appendChild(linksCard);
 
     return wrap;
   };
@@ -1391,10 +1184,10 @@
   // happens, since your log itself stays untouched either way) ============
   views.foodDatabase = function () {
     var wrap = el('<section class="stack"></section>');
-    wrap.appendChild(el('<button class="link-btn back-link" id="fdBack">← back to you</button>'));
+    wrap.appendChild(el('<button class="link-btn back-link" id="fdBack">← back to fitness</button>'));
     wrap.appendChild(el('<div class="hello"><h1>your food list 🍽️</h1>' +
       '<p class="muted">everything you’ve logged, saved for next time</p></div>'));
-    wrap.querySelector('#fdBack').addEventListener('click', function () { setView('you'); });
+    wrap.querySelector('#fdBack').addEventListener('click', function () { setView('fitness'); });
 
     var listCard = el('<div class="card"></div>');
     var entries = Store.state.foodDatabase.slice().sort(function (a, b) { return a.name.localeCompare(b.name); });
@@ -1466,6 +1259,12 @@
     var wrap = el('<section class="stack"></section>');
     wrap.appendChild(el('<h1>settings ⚙️</h1>'));
     var p = Store.state.profile;
+    var tg = Formulas.targets(p);
+    if (tg) {
+      wrap.appendChild(el('<div class="card"><h3>your daily targets</h3><p class="muted small">weight loss: <strong>' +
+        tg.minCalories + ' kcal</strong> · maintenance: <strong>' + tg.tdee + ' kcal</strong> · protein target: <strong>' +
+        tg.protein + 'g</strong></p></div>'));
+    }
 
     function opts(map, sel) {
       return Object.keys(map).map(function (k) {
@@ -1594,58 +1393,49 @@
     importFile.value = '';
   });
 
-  // ---- auth + cloud boot ---------------------------------------------
+  // ---- boot --------------------------------------------------------------
+  // Local-first: render from this device's saved data immediately, then sync
+  // with the cloud in the background. (Waiting on the network before the
+  // first render is what used to leave a blank screen on slow connections.)
   var authState = { user: null };
-  // Supabase's onAuthStateChange can fire more than once — a session check
-  // kicked off before autoSignIn() resolves, then a late/duplicate "no
-  // session" event once a blocked or flaky network request finally settles
-  // (this was a real, confirmed cause of the app opening to a stuck
-  // "connecting…" screen with no tab bar: bootLocal() already showed real
-  // local data, then a late null-user event blew it away). Once real
-  // content is on screen, a null user should just mean "cloud's not
-  // available right now" — never re-blank the UI over it.
-  var booted = false;
-
-  function showChrome(show) { tabbar.style.display = show ? '' : 'none'; }
+  var syncedFor = null;
 
   function bootLocal() {
-    booted = true;
-    showChrome(true);
     Store.ensureFoodDatabaseSeeded(); // one-time: builds your food list from existing meal history
+    Store.markClean();
     if (!Formulas.targets(Store.state.profile)) { setView('profile'); return; }
     setView(restoreLastView() || 'fitness');
   }
 
+  // cloud copy wins on open — unless you've already changed something on
+  // this device since the app loaded, in which case yours gets pushed up.
+  function applyCloudRow(row) {
+    if (!row || !row.data) { Store.pushNow(); return; }
+    if (Store.isDirty()) { Store.pushNow(); return; }
+    var before = Store.snapshot();
+    Store.replaceState(row.data);
+    Store.ensureFoodDatabaseSeeded();
+    Store.markClean();
+    if (Store.snapshot() === before) return;
+    if (current === 'profile' && Formulas.targets(Store.state.profile)) setView(restoreLastView() || 'fitness');
+    else render();
+  }
+
   function handleUser(user) {
     authState.user = user;
-    if (!user) {
-      Store.setCloudUser(null);
-      if (booted) return;
-      showChrome(false);
-      viewEl.innerHTML = '<div class="card" style="text-align:center;margin-top:20px">connecting… ✨</div>';
-      return;
-    }
+    if (!user) { Store.setCloudUser(null); return; }
     Store.setCloudUser(user.id);
-    showChrome(false);
-    viewEl.innerHTML = '<div class="card" style="text-align:center;margin-top:20px">syncing your data… ✨</div>';
-    Cloud.pull(user.id).then(function (row) {
-      if (row && row.data) Store.replaceState(row.data); // cloud is source of truth
-      else Store.pushNow();                              // first login: seed cloud from this device
-      bootLocal();
-    }).catch(function (e) {
+    if (syncedFor === user.id) return; // auth events can fire more than once
+    syncedFor = user.id;
+    Cloud.pull(user.id).then(applyCloudRow).catch(function (e) {
       console.warn('cloud pull failed, using local copy', e);
-      bootLocal();
     });
   }
 
-  // boot: cloud if configured, otherwise pure local
+  bootLocal();
   if (window.Cloud && Cloud.init()) {
     Cloud.onAuthChange(function (user) { setTimeout(function () { handleUser(user); }, 0); });
-    Cloud.autoSignIn().then(function (session) {
-      if (!session) bootLocal(); // offline or credentials rejected — don't get stuck
-    });
-  } else {
-    bootLocal();
+    Cloud.autoSignIn().catch(function (e) { console.warn('auto sign-in failed — using local data', e); });
   }
 
   // expose a tiny bit of auth state for the profile view

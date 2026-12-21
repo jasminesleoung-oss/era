@@ -29,12 +29,12 @@ var Store = (function () {
       meals: [],         // {id,date,name,calories,protein,carbs,fat}
       foodDatabase: [],  // {id,name,calories,protein,carbs,fat} — your own
                           // reusable food library, replaces an online search
-      quests: [],        // {id,name,annoyance,type,done,date} (+ recurring fields)
       periodDays: [],     // {date, flow: 'light'|'medium'|'heavy'} — self-reported cycle log
       restDays: [],       // [ISO dates] — explicitly marked rest days
       exercises: [],       // {id,name,entries:[{id,date,text}]} — per-exercise progress log
-      budgetCategories: [], // {id,name,monthlyLimit}
-      expenses: []          // {id,categoryId,amount,date,note}
+      shoppingList: [],     // {id,name,done}
+      shopHistory: [],      // names you've added before, newest first — quick re-add chips
+      notes: []             // {id,title,body,updated}
     };
   }
 
@@ -44,8 +44,12 @@ var Store = (function () {
   var cloudUserId = null;
   var pushTimer = null;
   var suppressPush = false;
+  var dirty = false; // true once something changed on this device since the last markClean()
 
   function setCloudUser(id) { cloudUserId = id || null; }
+  function markClean() { dirty = false; }
+  function isDirty() { return dirty; }
+  function snapshot() { return JSON.stringify(state); }
 
   function scheduleCloudPush() {
     if (suppressPush || !cloudUserId) return;
@@ -92,6 +96,7 @@ var Store = (function () {
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(state)); }
     catch (e) { console.error('Save failed', e); }
+    if (!suppressPush) dirty = true;
     scheduleCloudPush();
   }
 
@@ -185,88 +190,6 @@ var Store = (function () {
     Object.assign(m, patch);
     upsertFoodDatabase(m);
     save();
-  }
-
-  // ---- quests (custom task list) ---------------------------------------
-  // annoyance may be null — that means "just a reminder".
-  function addQuest(name, annoyance, type, deadline) {
-    type = type === 'side' ? 'side' : 'health';
-    state.quests.push({
-      id: uid(), name: name, annoyance: annoyance ? Number(annoyance) : null, type: type,
-      deadline: deadline || null, done: false, date: todayISO()
-    });
-    save();
-  }
-
-  function toggleQuest(id) {
-    var q = state.quests.find(function (x) { return x.id === id; });
-    if (!q) return false;
-    q.done = !q.done;
-    if (q.done) q.date = todayISO();
-    save();
-    return q.done;
-  }
-
-  function deleteQuest(id) {
-    state.quests = state.quests.filter(function (q) { return q.id !== id; });
-    save();
-  }
-
-  function updateQuest(id, patch) {
-    var q = state.quests.find(function (x) { return x.id === id; });
-    if (!q) return;
-    Object.assign(q, patch);
-    if (patch.annoyance !== undefined) q.annoyance = patch.annoyance ? Number(patch.annoyance) : null;
-    save();
-  }
-
-  // ---- recurring quests (do X daily / N×/week for a set period) -------
-  // frequency is either 'daily' or a number 2-6 (times per week).
-  function addRecurringQuest(name, annoyance, type, frequency, endDate) {
-    type = type === 'side' ? 'side' : 'health';
-    state.quests.push({
-      id: uid(), name: name, annoyance: annoyance ? Number(annoyance) : null, type: type,
-      recurring: true, frequency: frequency, startDate: todayISO(), endDate: endDate,
-      checkins: [], date: todayISO()
-    });
-    save();
-  }
-
-  function checkInQuest(id) {
-    var q = state.quests.find(function (x) { return x.id === id && x.recurring; });
-    if (!q) return false;
-    var today = todayISO();
-    if (q.checkins.indexOf(today) !== -1) return false; // already checked in today
-    q.checkins.push(today);
-    save();
-    return true;
-  }
-
-  // consecutive-completion streak: days (for 'daily') or weeks (for N×/week)
-  function questStreak(q) {
-    if (q.frequency === 'daily') {
-      var days = {};
-      q.checkins.forEach(function (d) { days[d] = true; });
-      var streak = 0;
-      var d = new Date(todayISO() + 'T00:00:00');
-      while (days[d.toISOString().slice(0, 10)]) { streak++; d.setDate(d.getDate() - 1); }
-      return streak;
-    }
-    var target = Number(q.frequency) || 1;
-    var perWeek = {};
-    q.checkins.forEach(function (dt) {
-      var wk = weekStartISO(dt);
-      perWeek[wk] = (perWeek[wk] || 0) + 1;
-    });
-    var streak = 0;
-    var cursor = weekStartISO();
-    while ((perWeek[cursor] || 0) >= target) {
-      streak++;
-      var back = new Date(cursor + 'T00:00:00');
-      back.setDate(back.getDate() - 7);
-      cursor = back.toISOString().slice(0, 10);
-    }
-    return streak;
   }
 
   // ---- exercise tracker (per-exercise progress log, e.g. "bicep curl: 25lbs
@@ -364,58 +287,48 @@ var Store = (function () {
     return { periods: periods.reverse(), cycleLengths: cycleLengths, avgCycleLength: avgCycleLength, nextPredicted: nextPredicted };
   }
 
-  // ---- budget tracker (monthly limit per category, expenses logged
-  // against it — same "target vs actual" shape as the nutrition targets) --
-  function addBudgetCategory(name, monthlyLimit) {
-    state.budgetCategories.push({ id: uid(), name: name, monthlyLimit: Number(monthlyLimit) || 0 });
+  // ---- lists: shopping list + notes ----------------------------------------
+  function addShopItem(name) {
+    name = (name || '').trim();
+    if (!name) return;
+    var k = name.toLowerCase();
+    var existing = state.shoppingList.find(function (i) { return i.name.toLowerCase() === k; });
+    if (existing) existing.done = false;
+    else state.shoppingList.push({ id: uid(), name: name, done: false });
+    state.shopHistory = [name].concat(state.shopHistory.filter(function (n) { return n.toLowerCase() !== k; })).slice(0, 60);
     save();
   }
-  function updateBudgetCategory(id, patch) {
-    var c = state.budgetCategories.find(function (x) { return x.id === id; });
-    if (!c) return;
-    Object.assign(c, patch);
-    if (patch.monthlyLimit !== undefined) c.monthlyLimit = Number(patch.monthlyLimit) || 0;
+  function toggleShopItem(id) {
+    var i = state.shoppingList.find(function (x) { return x.id === id; });
+    if (!i) return;
+    i.done = !i.done;
     save();
   }
-  function deleteBudgetCategory(id) {
-    state.budgetCategories = state.budgetCategories.filter(function (c) { return c.id !== id; });
-    state.expenses = state.expenses.filter(function (e) { return e.categoryId !== id; });
+  function deleteShopItem(id) {
+    state.shoppingList = state.shoppingList.filter(function (i) { return i.id !== id; });
     save();
   }
-  function addExpense(categoryId, amount, date, note) {
-    state.expenses.push({ id: uid(), categoryId: categoryId, amount: Number(amount) || 0, date: date || todayISO(), note: note || '' });
+  function clearDoneShopItems() {
+    state.shoppingList = state.shoppingList.filter(function (i) { return !i.done; });
     save();
   }
-  function deleteExpense(id) {
-    state.expenses = state.expenses.filter(function (e) { return e.id !== id; });
+  function addNote() {
+    var n = { id: uid(), title: '', body: '', updated: Date.now() };
+    state.notes.push(n);
+    save();
+    return n.id;
+  }
+  function updateNote(id, patch) {
+    var n = state.notes.find(function (x) { return x.id === id; });
+    if (!n) return;
+    if (n.title === patch.title && n.body === patch.body) return;
+    Object.assign(n, patch);
+    n.updated = Date.now();
     save();
   }
-  function updateExpense(id, patch) {
-    var e = state.expenses.find(function (x) { return x.id === id; });
-    if (!e) return;
-    Object.assign(e, patch);
-    if (patch.amount !== undefined) e.amount = Number(patch.amount) || 0;
+  function deleteNote(id) {
+    state.notes = state.notes.filter(function (n) { return n.id !== id; });
     save();
-  }
-  // spend per category for the given month (defaults to the current one)
-  function monthStartISO(dateISO) {
-    var d = new Date((dateISO || todayISO()) + 'T00:00:00');
-    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-01';
-  }
-  function budgetSummary(monthISO) {
-    var start = monthISO || monthStartISO();
-    var end = new Date(start + 'T00:00:00');
-    end.setMonth(end.getMonth() + 1);
-    var endISO = end.toISOString().slice(0, 10);
-    var spentByCategory = {};
-    state.expenses.forEach(function (e) {
-      if (e.date >= start && e.date < endISO) {
-        spentByCategory[e.categoryId] = (spentByCategory[e.categoryId] || 0) + e.amount;
-      }
-    });
-    return state.budgetCategories.map(function (c) {
-      return { id: c.id, name: c.name, monthlyLimit: c.monthlyLimit, spent: spentByCategory[c.id] || 0 };
-    });
   }
 
   // ---- profile --------------------------------------------------------
@@ -471,6 +384,9 @@ var Store = (function () {
     todayISO: todayISO,
     save: save,
     setCloudUser: setCloudUser,
+    markClean: markClean,
+    isDirty: isDirty,
+    snapshot: snapshot,
     pushNow: pushNow,
     replaceState: replaceState,
     addWorkout: addWorkout,
@@ -483,13 +399,6 @@ var Store = (function () {
     updateFoodDatabaseEntry: updateFoodDatabaseEntry,
     deleteFoodDatabaseEntry: deleteFoodDatabaseEntry,
     ensureFoodDatabaseSeeded: ensureFoodDatabaseSeeded,
-    addQuest: addQuest,
-    toggleQuest: toggleQuest,
-    deleteQuest: deleteQuest,
-    updateQuest: updateQuest,
-    addRecurringQuest: addRecurringQuest,
-    checkInQuest: checkInQuest,
-    questStreak: questStreak,
     setProfile: setProfile,
     exportJSON: exportJSON,
     importJSON: importJSON,
@@ -510,12 +419,12 @@ var Store = (function () {
     deletePeriodRange: deletePeriodRange,
     isPeriodDay: isPeriodDay,
     cyclesSummary: cyclesSummary,
-    addBudgetCategory: addBudgetCategory,
-    updateBudgetCategory: updateBudgetCategory,
-    deleteBudgetCategory: deleteBudgetCategory,
-    addExpense: addExpense,
-    deleteExpense: deleteExpense,
-    updateExpense: updateExpense,
-    budgetSummary: budgetSummary
+    addShopItem: addShopItem,
+    toggleShopItem: toggleShopItem,
+    deleteShopItem: deleteShopItem,
+    clearDoneShopItems: clearDoneShopItems,
+    addNote: addNote,
+    updateNote: updateNote,
+    deleteNote: deleteNote
   };
 })();

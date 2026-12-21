@@ -63,31 +63,10 @@ var Formulas = (function () {
     };
   }
 
-  // ---- Quests: just a "how much are you dreading it" flavor rating now —
-  // no point payout attached, task lists don't need a currency. ----
-  var ANNOYANCE = [
-    { key: 1, label: 'lowkey easy 😌' },
-    { key: 2, label: 'kinda annoying 🙄' },
-    { key: 3, label: 'actual chore 😮‍💨' },
-    { key: 4, label: 'been dreading it 😰' },
-    { key: 5, label: 'kicking & screaming 😭' },
-    { key: 0, label: 'just a reminder 🔔' }
-  ];
-
-  // ---- Quest deadline urgency (for funny warning copy) ----
-  function daysUntil(deadlineISO) {
-    if (!deadlineISO) return null;
-    var today = new Date(); today.setHours(0, 0, 0, 0);
-    var due = new Date(deadlineISO + 'T00:00:00');
-    return Math.round((due - today) / 86400000);
-  }
-
   return {
     ACTIVITY: ACTIVITY,
     GOALS: GOALS,
-    ANNOYANCE: ANNOYANCE,
     bmr: bmr,
-    targets: targets,
-    daysUntil: daysUntil
+    targets: targets
   };
 })();
