@@ -515,3 +515,27 @@ button.lineup-check:hover { color: var(--lime); }
 .note-list > .note-row:last-child { border-bottom: none; }
 .note-edit { padding: 12px 0 4px; border-bottom: 1px solid var(--line); }
 .notes-card .shop-empty { margin-top: 8px; }
+
+/* tasks */
+.due-picks { display: flex; gap: 7px; overflow-x: auto; padding: 12px 0 2px; scrollbar-width: none; }
+.due-picks::-webkit-scrollbar { display: none; }
+.due-picks .chip { flex: none; white-space: nowrap; }
+.date-chip { position: relative; cursor: pointer; }
+.date-chip input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+.task-item { align-items: center; }
+.task-main { flex: 1; display: flex; flex-direction: column; gap: 4px; padding: 10px 0; cursor: pointer; min-width: 0; }
+.task-main .shop-name { padding: 0; }
+.task-item.done .shop-name { text-decoration: line-through; opacity: .45; }
+.due-pill { align-self: flex-start; font-size: 11.5px; font-weight: 800; padding: 2px 9px; border-radius: 999px; background: var(--surface-2); color: var(--muted); }
+.due-pill.over { background: rgba(255,92,168,.18); color: var(--pink); }
+.due-pill.today { background: rgba(255,225,77,.18); color: var(--gold); }
+.due-pill.soon { background: rgba(198,255,58,.12); color: var(--lime); }
+.today-txt .due-pill { margin-left: 4px; }
+.task-item.over .shop-check { border-color: var(--pink); }
+.task-item.today .shop-check { border-color: var(--gold); }
+.task-divider { margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12px; font-weight: 800; letter-spacing: .4px; color: var(--muted); text-transform: uppercase; }
+.task-edit { padding: 12px 0 6px; border-bottom: 1px solid var(--line); }
+.task-edit .task-date { background: var(--surface-2); border: 1px solid var(--line); color: var(--text); border-radius: 10px; padding: 6px 8px; font-family: inherit; }
+.shop-count.flag { background: rgba(255,92,168,.18); color: var(--pink); }
+.tab.flag { position: relative; }
+.tab.flag::after { content: ''; position: absolute; top: 7px; right: 12px; width: 8px; height: 8px; border-radius: 50%; background: var(--pink); box-shadow: 0 0 8px var(--pink); }

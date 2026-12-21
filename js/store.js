@@ -34,7 +34,8 @@ var Store = (function () {
       exercises: [],       // {id,name,entries:[{id,date,text}]} — per-exercise progress log
       shoppingList: [],     // {id,name,done}
       shopHistory: [],      // names you've added before, newest first — quick re-add chips
-      notes: [],            // {id,title,body,updated}
+      notes: [],            // {id,title,body,updated} — retired; converted into tasks
+      tasks: [],            // {id,title,due:'YYYY-MM-DD'|null,done,doneAt,created}
       meds: [],             // {id,name,dose,slots:[morning|afternoon|evening|bedtime],days:null|[0-6],start}
       medLog: [],           // {date,medId,slot} — one entry per dose taken
       periodOngoing: null,  // {start} while a period is in progress (days auto-fill until it's ended)
@@ -335,6 +336,37 @@ var Store = (function () {
     save();
   }
 
+  // ---- tasks: to-dos with optional deadlines -------------------------------
+  function addTask(title, due) {
+    title = (title || '').trim();
+    if (!title) return null;
+    var t = { id: uid(), title: title, due: due || null, done: false, doneAt: null, created: Date.now() };
+    state.tasks.push(t);
+    save();
+    return t.id;
+  }
+  function updateTask(id, patch) {
+    var t = state.tasks.find(function (x) { return x.id === id; });
+    if (!t) return;
+    Object.assign(t, patch);
+    save();
+  }
+  function toggleTask(id) {
+    var t = state.tasks.find(function (x) { return x.id === id; });
+    if (!t) return;
+    t.done = !t.done;
+    t.doneAt = t.done ? Date.now() : null;
+    save();
+  }
+  function deleteTask(id) {
+    state.tasks = state.tasks.filter(function (t) { return t.id !== id; });
+    save();
+  }
+  function clearDoneTasks() {
+    state.tasks = state.tasks.filter(function (t) { return !t.done; });
+    save();
+  }
+
   // ---- ongoing period: "started" fills each day until "ended" ---------------
   var MAX_PERIOD_DAYS = 10;
   function addDaysISO(iso, n) {
@@ -413,6 +445,19 @@ var Store = (function () {
         changed = true;
       }
       state.fixes.periodEnd20261218 = true;
+      changed = true;
+    }
+    // notes became tasks: carry any existing notes over as open-ended tasks
+    if (!state.fixes.notesToTasks) {
+      if (!state.tasks) state.tasks = [];
+      (state.notes || []).forEach(function (n) {
+        var body = (n.body || '').trim();
+        var title = (n.title || '').trim() || body.split('\n')[0];
+        if (!title) return;
+        if (state.tasks.some(function (t) { return t.id === 'n-' + n.id; })) return;
+        state.tasks.push({ id: 'n-' + n.id, title: title.slice(0, 140), due: null, done: false, doneAt: null, created: n.updated || Date.now() });
+      });
+      state.fixes.notesToTasks = true;
       changed = true;
     }
     if (changed) save();
@@ -583,6 +628,11 @@ var Store = (function () {
     toggleShopItem: toggleShopItem,
     deleteShopItem: deleteShopItem,
     clearDoneShopItems: clearDoneShopItems,
+    addTask: addTask,
+    updateTask: updateTask,
+    toggleTask: toggleTask,
+    deleteTask: deleteTask,
+    clearDoneTasks: clearDoneTasks,
     addNote: addNote,
     updateNote: updateNote,
     deleteNote: deleteNote,

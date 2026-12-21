@@ -103,6 +103,8 @@
     viewEl.innerHTML = '';
     viewEl.appendChild(fn());
     viewEl.scrollTop = 0;
+    var listsTabBtn = document.querySelector('.tab[data-view=lists]');
+    if (listsTabBtn) listsTabBtn.classList.toggle('flag', urgentTaskCount() > 0);
   }
 
   var views = {};
@@ -767,6 +769,16 @@
       }
     }
 
+    // tasks: overdue / due today get listed with a one-tap done; the rest is a count
+    var dueTasks = openTasksSorted().filter(function (t) { return t.due && daysFromToday(t.due) <= 0; });
+    dueTasks.slice(0, 3).forEach(function (tk) {
+      var inf = dueInfo(tk.due);
+      row('✅', esc(tk.title) + ' <span class="due-pill ' + inf.cls + '">' + inf.label + '</span>', 'done ✓', function () { Store.toggleTask(tk.id); render(); });
+    });
+    if (dueTasks.length > 3) row('✅', '+' + (dueTasks.length - 3) + ' more due', null, null, function () { setView('lists'); });
+    var soonTasks = openTasksSorted().filter(function (t) { return t.due && daysFromToday(t.due) > 0 && daysFromToday(t.due) <= 3; });
+    if (soonTasks.length) row('🗓️', plural(soonTasks.length, 'task') + ' coming up in the next few days', null, null, function () { setView('lists'); });
+
     // shopping
     var openItems = Store.state.shoppingList.filter(function (i) { return !i.done; }).length;
     if (openItems) {
@@ -1113,7 +1125,6 @@
   };
 
   // ==== LISTS (shopping list + notes) ====================================
-  var focusNoteId = null;
 
   function shoppingPanel() {
     var items = Store.state.shoppingList;
@@ -1190,68 +1201,143 @@
     return card;
   }
 
-  var openNoteId = null;
-  function notesPanel() {
-    var card = el('<div class="card notes-card"></div>');
-    var head = el('<div class="shop-head"><h3>notes 📝</h3><button type="button" class="chip">+ new</button></div>');
-    head.querySelector('.chip').addEventListener('click', function () { openNoteId = Store.addNote(); focusNoteId = openNoteId; render(); });
-    card.appendChild(head);
-
-    var notes = Store.state.notes.slice().sort(function (a, b) { return (b.updated || 0) - (a.updated || 0); });
-    if (!notes.length) {
-      card.appendChild(el('<p class="shop-empty">nothing here yet. Jot down ideas, reminders, things to ask the doctor ✨</p>'));
-    }
-    var list = el('<div class="note-list"></div>');
-    notes.forEach(function (n) {
-      var dateStr = new Date(n.updated || Date.now()).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-      if (openNoteId !== n.id) {
-        var preview = (n.body || '').trim().split('\n').filter(Boolean).slice(0, 2).join(' · ');
-        var row = el('<button type="button" class="note-row"><span class="note-tile-top"><strong>' +
-          (n.title.trim() ? esc(n.title) : '<span class="muted">untitled</span>') + '</strong><span class="muted small">' + esc(dateStr) + '</span></span>' +
-          (preview ? '<span class="note-preview">' + esc(preview) + '</span>' : '') + '</button>');
-        row.addEventListener('click', function () { openNoteId = n.id; focusNoteId = n.id; render(); });
-        list.appendChild(row);
-        return;
-      }
-      var edit = el('<div class="note-edit"></div>');
-      edit.innerHTML =
-        '<input class="note-title" placeholder="title" autocomplete="off" value="' + esc(n.title) + '">' +
-        '<textarea class="note-body" placeholder="write something…"></textarea>' +
-        '<div class="note-foot"><button class="link-btn" data-act="delete">delete</button>' +
-        '<button class="btn small" data-act="done">done</button></div>';
-      var titleEl = edit.querySelector('.note-title');
-      var bodyEl = edit.querySelector('.note-body');
-      bodyEl.value = n.body || '';
-      function autosize() { bodyEl.style.height = 'auto'; bodyEl.style.height = Math.max(120, bodyEl.scrollHeight) + 'px'; }
-      var timer = null;
-      function flush() { clearTimeout(timer); Store.updateNote(n.id, { title: titleEl.value, body: bodyEl.value }); }
-      function saveSoon() { clearTimeout(timer); timer = setTimeout(flush, 300); }
-      titleEl.addEventListener('input', saveSoon);
-      bodyEl.addEventListener('input', function () { autosize(); saveSoon(); });
-      edit.querySelector('[data-act=done]').addEventListener('click', function () {
-        clearTimeout(timer);
-        if (!(titleEl.value.trim() || bodyEl.value.trim())) Store.deleteNote(n.id); else flush();
-        openNoteId = null; render();
-      });
-      edit.querySelector('[data-act=delete]').addEventListener('click', function () {
-        if (!(titleEl.value.trim() || bodyEl.value.trim()) || confirm('Delete this note?')) {
-          clearTimeout(timer); Store.deleteNote(n.id); openNoteId = null; render();
-        }
-      });
-      list.appendChild(edit);
-      setTimeout(autosize, 0);
-      if (focusNoteId === n.id) { setTimeout(function () { (n.title ? bodyEl : titleEl).focus(); }, 0); }
+  // ---- tasks: deadlines get flagged as they come due -------------------------
+  function addDays(iso, n) { return Cycle.addDays(iso, n); }
+  function daysFromToday(iso) {
+    var a = new Date(iso + 'T00:00:00'), b = new Date(Store.todayISO() + 'T00:00:00');
+    return Math.round((a - b) / 86400000);
+  }
+  function dueInfo(iso) {
+    if (!iso) return null;
+    var n = daysFromToday(iso);
+    if (n < 0) return { cls: 'over', label: n === -1 ? 'overdue · yesterday' : 'overdue · ' + (-n) + ' days' };
+    if (n === 0) return { cls: 'today', label: 'due today' };
+    if (n === 1) return { cls: 'soon', label: 'tomorrow' };
+    if (n <= 3) return { cls: 'soon', label: 'in ' + n + ' days' };
+    return { cls: 'later', label: shortDate(iso) };
+  }
+  function openTasksSorted() {
+    return Store.state.tasks.filter(function (t) { return !t.done; }).sort(function (a, b) {
+      if (a.due && b.due) return a.due < b.due ? -1 : a.due > b.due ? 1 : (a.created || 0) - (b.created || 0);
+      if (a.due) return -1;
+      if (b.due) return 1;
+      return (a.created || 0) - (b.created || 0);
     });
-    card.appendChild(list);
-    focusNoteId = null;
+  }
+  function urgentTaskCount() {
+    return Store.state.tasks.filter(function (t) { return !t.done && t.due && daysFromToday(t.due) <= 0; }).length;
+  }
+
+  var openTaskId = null;
+  var newTaskDue = null;
+  function tasksPanel() {
+    var today = Store.todayISO();
+    var card = el('<div class="card tasks-card"></div>');
+    var open = openTasksSorted();
+    var done = Store.state.tasks.filter(function (t) { return t.done; });
+    var urgent = urgentTaskCount();
+    card.appendChild(el('<div class="shop-head"><h3>to do ✅</h3>' +
+      (urgent ? '<span class="shop-count flag">' + urgent + ' due</span>' : (open.length ? '<span class="shop-count">' + open.length + ' open</span>' : '')) + '</div>'));
+
+    // add form: title + optional deadline
+    var form = el('<form class="shop-add" autocomplete="off"><input name="title" placeholder="add a task or reminder…" autocomplete="off" enterkeyhint="done">' +
+      '<button class="shop-add-btn" type="submit" aria-label="add">+</button></form>');
+    card.appendChild(form);
+    var dueRow = el('<div class="due-picks"></div>');
+    function pick(label, val) {
+      var b = el('<button type="button" class="chip' + (newTaskDue === val ? ' on' : '') + '">' + label + '</button>');
+      b.addEventListener('click', function () { newTaskDue = val; keepDraftAndRender(); });
+      dueRow.appendChild(b);
+    }
+    var customOn = newTaskDue && [null, today, addDays(today, 1), addDays(today, 7)].indexOf(newTaskDue) === -1;
+    pick('no date', null); pick('today', today); pick('tomorrow', addDays(today, 1)); pick('next week', addDays(today, 7));
+    var dateWrap = el('<label class="chip date-chip' + (customOn ? ' on' : '') + '">📅 ' + (customOn ? shortDate(newTaskDue) : 'pick') +
+      '<input type="date" min="' + today + '" value="' + (customOn ? newTaskDue : '') + '"></label>');
+    dateWrap.querySelector('input').addEventListener('change', function (e) { newTaskDue = e.target.value || null; keepDraftAndRender(); });
+    dueRow.appendChild(dateWrap);
+    card.appendChild(dueRow);
+    function keepDraftAndRender() {
+      var draft = form.title.value;
+      render();
+      var inp = viewEl.querySelector('.tasks-card .shop-add input');
+      if (inp) { inp.value = draft; inp.focus(); }
+    }
+    form.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var v = form.title.value.trim();
+      if (!v) return;
+      Store.addTask(v, newTaskDue);
+      newTaskDue = null;
+      render();
+      var inp = viewEl.querySelector('.tasks-card .shop-add input');
+      if (inp) inp.focus();
+    });
+
+    function taskRow(t) {
+      var info = t.done ? null : dueInfo(t.due);
+      if (openTaskId === t.id) {
+        var edit = el('<div class="task-edit"></div>');
+        edit.innerHTML =
+          '<input class="note-title" autocomplete="off" value="' + esc(t.title) + '">' +
+          '<label class="muted small" style="display:flex;align-items:center;gap:10px;margin:2px 0 10px">deadline <input type="date" class="task-date" value="' + (t.due || '') + '"> ' +
+          '<button type="button" class="link-btn" data-act="nodate">no deadline</button></label>' +
+          '<div class="note-foot"><button class="link-btn" data-act="delete">delete</button><button class="btn small" data-act="save">save</button></div>';
+        var ti = edit.querySelector('.note-title'), di = edit.querySelector('.task-date');
+        edit.querySelector('[data-act=nodate]').addEventListener('click', function () { di.value = ''; });
+        edit.querySelector('[data-act=save]').addEventListener('click', function () {
+          var title = ti.value.trim();
+          if (title) Store.updateTask(t.id, { title: title, due: di.value || null });
+          openTaskId = null; render();
+        });
+        edit.querySelector('[data-act=delete]').addEventListener('click', function () { Store.deleteTask(t.id); openTaskId = null; render(); });
+        return edit;
+      }
+      var li = el('<li class="task-item' + (t.done ? ' done' : '') + (info ? ' ' + info.cls : '') + '">' +
+        '<button class="shop-check' + (t.done ? ' on' : '') + '" aria-label="toggle">' + (t.done ? '✓' : '') + '</button>' +
+        '<span class="task-main"><span class="shop-name">' + esc(t.title) + '</span>' +
+        (info ? '<span class="due-pill ' + info.cls + '">' + info.label + '</span>' : '') + '</span></li>');
+      li.querySelector('.shop-check').addEventListener('click', function (e) { e.stopPropagation(); Store.toggleTask(t.id); render(); });
+      li.querySelector('.task-main').addEventListener('click', function () { openTaskId = t.id; render(); });
+      return li;
+    }
+
+    if (!Store.state.tasks.length) {
+      card.appendChild(el('<p class="shop-empty">nothing on your plate. Add reminders with a deadline and I’ll flag them as they come due, or leave the date off for whenever ✨</p>'));
+    } else if (!open.length) {
+      card.appendChild(el('<p class="shop-empty">all caught up 💅</p>'));
+    } else {
+      var dated = open.filter(function (t) { return t.due; });
+      var undated = open.filter(function (t) { return !t.due; });
+      if (dated.length) {
+        var ul = el('<ul class="shop-list"></ul>');
+        dated.forEach(function (t) { ul.appendChild(taskRow(t)); });
+        card.appendChild(ul);
+      }
+      if (undated.length) {
+        if (dated.length) card.appendChild(el('<div class="task-divider">whenever</div>'));
+        var ul2 = el('<ul class="shop-list"></ul>');
+        undated.forEach(function (t) { ul2.appendChild(taskRow(t)); });
+        card.appendChild(ul2);
+      }
+    }
+    if (done.length) {
+      var det = el('<details class="shop-cart"><summary>done (' + done.length + ')</summary></details>');
+      var dul = el('<ul class="shop-list"></ul>');
+      done.slice().sort(function (a, b) { return (b.doneAt || 0) - (a.doneAt || 0); }).forEach(function (t) { dul.appendChild(taskRow(t)); });
+      det.appendChild(dul);
+      var clr = el('<button class="link-btn" style="margin-top:10px">clear done</button>');
+      clr.addEventListener('click', function () { Store.clearDoneTasks(); render(); });
+      det.appendChild(clr);
+      card.appendChild(det);
+    }
     return card;
   }
 
   views.lists = function () {
     var wrap = el('<section class="stack"></section>');
-    wrap.appendChild(el('<div class="hello"><h1>lists 📝</h1><p class="muted">groceries and notes to self</p></div>'));
+    wrap.appendChild(el('<div class="hello"><h1>lists ✅</h1><p class="muted">groceries and to-dos</p></div>'));
     wrap.appendChild(shoppingPanel());
-    wrap.appendChild(notesPanel());
+    wrap.appendChild(tasksPanel());
     return wrap;
   };
 
