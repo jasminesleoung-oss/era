@@ -539,3 +539,24 @@ button.lineup-check:hover { color: var(--lime); }
 .shop-count.flag { background: rgba(255,92,168,.18); color: var(--pink); }
 .tab.flag { position: relative; }
 .tab.flag::after { content: ''; position: absolute; top: 7px; right: 12px; width: 8px; height: 8px; border-radius: 50%; background: var(--pink); box-shadow: 0 0 8px var(--pink); }
+
+/* today / gaps */
+.streak-card { padding-top: 16px; padding-bottom: 16px; }
+.gap-label { margin: 14px 0 2px; font-size: 11.5px; font-weight: 800; letter-spacing: .5px; text-transform: uppercase; color: var(--muted); }
+.gap-label.overdue { color: var(--pink); }
+.gap-label.today { color: var(--gold); }
+.gaps-card .today-row { border-top: none; padding: 8px 0; }
+.gaps-card h3 { margin-bottom: 2px; }
+
+/* meds */
+.med-big { width: 100%; border: 2px dashed var(--lime); background: rgba(198,255,58,.06); color: var(--text); border-radius: 18px; padding: 20px 16px; font-family: inherit; font-size: 17px; font-weight: 800; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.med-big small { font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.med-big.on { border: 2px solid var(--lime); background: var(--lime); color: #12160a; }
+.med-dots { display: flex; justify-content: space-between; gap: 6px; margin-top: 16px; }
+.med-dot { flex: 1; background: transparent; border: none; padding: 0; cursor: pointer; font-family: inherit; display: flex; flex-direction: column; align-items: center; gap: 6px; color: var(--muted); }
+.med-dot-l { font-size: 11px; font-weight: 800; }
+.med-dot-c { width: 100%; max-width: 40px; aspect-ratio: 1; border-radius: 50%; border: 2px solid var(--line); display: grid; place-items: center; font-weight: 900; font-size: 15px; color: #12160a; }
+.med-dot.on .med-dot-c { background: var(--lime); border-color: var(--lime); }
+.med-dot.today .med-dot-c { border-color: var(--lime); }
+.today-flag { flex: none; border: 1px solid var(--line); background: transparent; color: var(--muted); font-family: inherit; font-size: 11.5px; font-weight: 800; padding: 4px 9px; border-radius: 999px; cursor: pointer; }
+.today-flag.on { background: rgba(255,225,77,.18); border-color: transparent; color: var(--gold); }

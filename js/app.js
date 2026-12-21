@@ -243,7 +243,7 @@
       '<div id="frequentWrap"></div>' +
       '<div class="quick-actions">' +
         '<button type="button" class="btn small primary" id="pasteBtn">📋 paste from Claude</button>' +
-        '<button type="button" class="btn small" id="newFoodBtn">+ new food</button>' +
+        '<button type="button" class="btn small" id="newFoodBtn">✍️ log manually</button>' +
         '<button type="button" class="link-btn" id="pastDayBtn">past day</button>' +
       '</div>' +
       '<div id="pasteWrap" style="display:none;margin-top:6px">' +
@@ -276,7 +276,7 @@
     // ---- new / edit form (collapsed until needed) ----
     var formWrap = el('<div id="foodFormWrap" style="display:none;margin-top:6px"></div>');
     formWrap.innerHTML =
-      '<h3 id="foodFormTitle" style="margin-top:2px">new food</h3>' +
+      '<h3 id="foodFormTitle" style="margin-top:2px">log manually</h3>' +
       '<form id="mForm" class="form-grid">' +
       '<label class="wide">name<input name="name" placeholder="e.g. chicken & rice bowl" autocomplete="off" required></label>' +
       '<label>calories<input name="calories" type="number" inputmode="decimal" min="0" required></label>' +
@@ -301,7 +301,7 @@
       mForm.protein.value = p.protein != null ? num(p.protein) : '';
       mForm.carbs.value = p.carbs != null ? num(p.carbs) : '';
       mForm.fat.value = p.fat != null ? num(p.fat) : '';
-      formTitle.textContent = editing ? 'edit food' : 'new food';
+      formTitle.textContent = editing ? 'edit food' : 'log manually';
       submitBtn.textContent = editing ? 'save changes' : 'log it';
       formWrap.style.display = 'block';
       formWrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -599,17 +599,6 @@
     list.appendChild(restLi);
     card.appendChild(list);
 
-    // ---- why this mix (the research, short) ----
-    var why = el('<details class="fold" style="margin-top:14px"></details>');
-    why.innerHTML = '<summary>why this mix? 🔬</summary><div class="fold-body"><ul class="tips">' +
-      '<li><strong>3 strength + 2 cardio.</strong> ACSM’s baseline is 2–3 strength days a week (about 48 hours before training the same muscles again) plus regular cardio. Your walks count toward the weekly activity total too.</li>' +
-      '<li><strong>Only 2 cardio days.</strong> Research on combining lifting and cardio finds 3+ endurance sessions a week can blunt strength gains, while 2 mostly doesn’t. So: one easy zone-2 day, one interval day.</li>' +
-      '<li><strong>Space it out.</strong> Keep a day between strength sessions, skip intervals the day before lower body, and if you do two things in one day, lift first.</li>' +
-      '<li><strong>A week that works:</strong> mon lower · tue zone-2 · wed rest · thu upper + core · fri intervals · sat full-body · sun rest. Shuffle freely.</li>' +
-      '<li><strong>Missed one?</strong> Skip it. No make-ups, no doubling up. Showing up most weeks beats catching up.</li>' +
-      '</ul><p class="muted small" style="margin-top:10px">based on ACSM position stands, NSCA’s review of concurrent training.</p></div>';
-    card.appendChild(why);
-
     card.appendChild(el('<button class="link-btn" id="openExercises" style="margin-top:12px">📈 track your exercise numbers</button>'));
     card.querySelector('#openExercises').addEventListener('click', function () { setView('exercises'); });
 
@@ -692,117 +681,92 @@
 
   // ---- today: the few things worth doing right now ------------------------
   var pendingWorkoutPreset = null;
-  function todayCard(t) {
+
+  // everything that still needs doing today or tomorrow, as one running list
+  function gapItems(t) {
     var today = Store.todayISO();
-    var rows = [];
-    function row(ico, textHTML, btnLabel, onClick, onRow) {
-      var r = el('<div class="today-row"><span class="today-ico">' + ico + '</span><div class="today-txt">' + textHTML + '</div></div>');
-      if (btnLabel) {
-        var b = el('<button type="button" class="chip">' + btnLabel + '</button>');
-        b.addEventListener('click', function (e) { e.stopPropagation(); onClick(); });
-        r.appendChild(b);
-      }
-      if (onRow) { r.classList.add('tappable'); r.addEventListener('click', onRow); }
-      rows.push(r);
-      return r;
+    var items = [];
+    function add(when, ico, html, btn, onClick, onRow) {
+      items.push({ when: when, ico: ico, html: html, btn: btn, onClick: onClick, onRow: onRow });
     }
 
-    // meds
-    var due = Store.dosesDue(today);
-    if (due.length) {
-      var pending = due.filter(function (d) { return !d.taken; });
-      if (!pending.length) {
-        row('💊', 'meds: all taken ✓', null, null, function () { goWellness('meds'); });
-      } else {
-        pending.slice(0, 4).forEach(function (d) {
-          row('💊', slotInfo(d.slot).emoji + ' ' + esc(d.med.name) + (d.med.dose ? ' <span class="muted">· ' + esc(d.med.dose) + '</span>' : ''),
-            'taken ✓', function () { Store.toggleDose(d.med.id, d.slot, today); render(); });
-        });
-        if (pending.length > 4) row('💊', '+' + (pending.length - 4) + ' more', null, null, function () { goWellness('meds'); });
-      }
+    // tasks with a deadline of tomorrow or sooner
+    openTasksSorted().forEach(function (tk) {
+      if (!tk.due) return;
+      var n = daysFromToday(tk.due);
+      if (n > 1) return;
+      add(n < 0 ? 'overdue' : n === 0 ? 'today' : 'tomorrow', '✅',
+        esc(tk.title) + (n < 0 ? ' <span class="muted small">· ' + (n === -1 ? 'yesterday' : (-n) + ' days ago') + '</span>' : ''),
+        'done ✓', function () { Store.toggleTask(tk.id); render(); });
+    });
+
+    if (!Store.medsDone(today)) {
+      add('today', '💊', 'meds', 'took them', function () { Store.setDailyMeds(today, true); render(); });
     }
 
-    // cycle
-    var info = Cycle.analyze(Store.cyclesSummary(), today, Store.isPeriodDay(today));
-    if (info) {
-      var txt = (Store.isPeriodDay(today) ? 'period day ' : 'cycle day ') + info.dayNum + ' · ' + esc(info.phaseLabel);
-      if (info.status === 'upcoming') txt += ' · next period in ~' + info.daysTo + ' days';
-      else if (info.status === 'due') txt += ' · period due about now';
-      row('🌙', txt, null, null, function () { goWellness('period'); });
+    var need = Store.state.shoppingList.filter(function (i) { return !i.done && i.today && i.today <= today; });
+    if (need.length) {
+      add('today', '🛒', 'get today: ' + esc(need.map(function (i) { return i.name; }).join(', ')), null, null, function () { setView('lists'); });
     }
 
-    // workout
-    var todaysWorkouts = Store.workoutsOn(today);
-    var slots = Plans.fillWeekSlots(Store.workoutsThisWeek());
-    if (todaysWorkouts.length) {
-      row('💪', 'moved today: ' + esc(todaysWorkouts[0].name || todaysWorkouts[0].type) + ' ✓');
-    } else if (Store.isRestDay(today)) {
-      row('😴', 'rest day. Enjoy it, it’s part of the plan.');
-    } else {
-      var next = Plans.suggestNext(slots, Store.workoutsOn(Cycle.addDays(today, -1)));
-      if (!next) row('🎉', 'this week’s lineup is done. Anything else is a bonus.');
-      else row('💪', 'next up: ' + next.emoji + ' ' + esc(next.label), 'log it', function () {
-        pendingWorkoutPreset = next.preset;
-        setView('fitness');
-      });
-    }
-
-    // protein ideas from your own list
     if (t) {
       var meals = Store.mealsOn(today);
       var proteinLeft = t.protein - sum(meals, function (m) { return num(m.protein); });
-      if (proteinLeft >= 15) {
-        var ideas = frequentFoods(20).filter(function (f) { return num(f.protein) >= 8 && num(f.calories) > 0; })
-          .sort(function (a, b) { return (num(b.protein) / num(b.calories)) - (num(a.protein) / num(a.calories)); }).slice(0, 3);
-        var r = row('🍽️', meals.length ? '<strong>' + Math.round(proteinLeft) + 'g</strong> protein to go' : 'nothing logged yet');
-        if (ideas.length) {
-          var chips = el('<div class="recent-chips" style="margin:8px 0 0"></div>');
-          ideas.forEach(function (f) {
-            var c = el('<button type="button" class="chip">' + esc(f.name) + ' <span class="chip-cal">+' + num(f.protein) + 'g</span></button>');
-            c.addEventListener('click', function (e) { e.stopPropagation(); logFoodEntry(f); render(); });
-            chips.appendChild(c);
-          });
-          r.querySelector('.today-txt').appendChild(chips);
-        }
-      } else if (meals.length) {
-        row('🍽️', 'protein: on track ✓');
+      if (!meals.length) add('today', '🍽️', 'log your meals', null, null, function () { setView('fitness'); });
+      else if (proteinLeft >= 15) add('today', '🍽️', '<strong>' + Math.round(proteinLeft) + 'g</strong> protein to go', null, null, function () { setView('fitness'); });
+    }
+
+    var slots = Plans.fillWeekSlots(Store.workoutsThisWeek());
+    if (!Store.workoutsOn(today).length && !Store.isRestDay(today)) {
+      var next = Plans.suggestNext(slots, Store.workoutsOn(Cycle.addDays(today, -1)));
+      if (next) {
+        add('today', '💪', next.emoji + ' ' + esc(next.label), 'log it', function () { pendingWorkoutPreset = next.preset; setView('fitness'); });
       }
     }
+    return items;
+  }
 
-    // tasks: overdue / due today get listed with a one-tap done; the rest is a count
-    var dueTasks = openTasksSorted().filter(function (t) { return t.due && daysFromToday(t.due) <= 0; });
-    dueTasks.slice(0, 3).forEach(function (tk) {
-      var inf = dueInfo(tk.due);
-      row('✅', esc(tk.title) + ' <span class="due-pill ' + inf.cls + '">' + inf.label + '</span>', 'done ✓', function () { Store.toggleTask(tk.id); render(); });
-    });
-    if (dueTasks.length > 3) row('✅', '+' + (dueTasks.length - 3) + ' more due', null, null, function () { setView('lists'); });
-    var soonTasks = openTasksSorted().filter(function (t) { return t.due && daysFromToday(t.due) > 0 && daysFromToday(t.due) <= 3; });
-    if (soonTasks.length) row('🗓️', plural(soonTasks.length, 'task') + ' coming up in the next few days', null, null, function () { setView('lists'); });
-
-    // shopping
-    var openItems = Store.state.shoppingList.filter(function (i) { return !i.done; }).length;
-    if (openItems) {
-      row('🛒', plural(openItems, 'thing') + ' on your shopping list', null, null, function () { setView('lists'); });
+  function gapsCard(t) {
+    var items = gapItems(t);
+    var card = el('<div class="card gaps-card"><h3>what’s open 🧭</h3></div>');
+    if (!items.length) {
+      card.appendChild(el('<p class="shop-empty" style="margin:6px 0 0">all clear ✨ nothing waiting on you today or tomorrow.</p>'));
+      return card;
     }
-
-    if (!rows.length) return null;
-    var card = el('<div class="card today-card"><h3>today ✨</h3></div>');
-    rows.forEach(function (r) { card.appendChild(r); });
+    [['overdue', 'overdue'], ['today', 'today'], ['tomorrow', 'tomorrow']].forEach(function (g) {
+      var mine = items.filter(function (x) { return x.when === g[0]; });
+      if (!mine.length) return;
+      card.appendChild(el('<div class="gap-label ' + g[0] + '">' + g[1] + '</div>'));
+      mine.forEach(function (x) {
+        var r = el('<div class="today-row"><span class="today-ico">' + x.ico + '</span><div class="today-txt">' + x.html + '</div></div>');
+        if (x.btn) {
+          var b = el('<button type="button" class="chip">' + x.btn + '</button>');
+          b.addEventListener('click', function (e) { e.stopPropagation(); x.onClick(); });
+          r.appendChild(b);
+        }
+        if (x.onRow) { r.classList.add('tappable'); r.addEventListener('click', x.onRow); }
+        card.appendChild(r);
+      });
+    });
     return card;
   }
 
   views.today = function () {
     var t = Formulas.targets(Store.state.profile);
+    var today = Store.todayISO();
     var firstName = (Store.state.profile.name || '').trim().split(/\s+/)[0];
+    var sub = [prettyDate(today)];
+    var info = Cycle.analyze(Store.cyclesSummary(), today, Store.isPeriodDay(today));
+    if (info) {
+      sub.push((Store.isPeriodDay(today) ? 'period day ' : 'day ') + info.dayNum);
+      if (info.status === 'upcoming') sub.push('period in ~' + info.daysTo + 'd');
+      else if (info.status === 'due' || info.status === 'late') sub.push('period due about now');
+    }
     var wrap = el('<section class="stack"></section>');
-    wrap.appendChild(el(
-      '<div class="hello"><h1>' + (firstName ? 'hey ' + esc(firstName) : 'hey bestie') +
-      ' 💅</h1><p class="muted">' + prettyDate(Store.todayISO()) + ' · let’s get it ✨</p></div>'
-    ));
-    var todayEl = todayCard(t);
-    if (todayEl) wrap.appendChild(todayEl);
-    else wrap.appendChild(el('<div class="card"><h3>today ✨</h3><p class="muted">nothing queued up. Log something on the fitness tab or add a med on wellness.</p></div>'));
+    wrap.appendChild(el('<div class="hello"><h1>' + (firstName ? 'hey ' + esc(firstName) : 'hey bestie') +
+      ' 💅</h1><p class="muted">' + esc(sub.join(' · ')) + '</p></div>'));
     wrap.appendChild(streakCard());
+    wrap.appendChild(gapsCard(t));
     return wrap;
   };
 
@@ -979,11 +943,11 @@
         '<div class="muted small">' + label + (streak === 1 ? '' : 's') + '</div></div>';
     }
 
-    var c = el('<div class="card"></div>');
-    c.innerHTML = '<h3>streak check 🔥</h3><div class="streak-split">' +
+    var c = el('<div class="card streak-card"></div>');
+    c.innerHTML = '<div class="streak-split">' +
       block(streaks.fuel, 'fuel day') +
       block(streaks.fit, 'fit day') +
-      (Store.state.meds.length ? block(Store.medStreak(), 'med day') : '') +
+      block(Store.medStreak(), 'med day') +
       '</div>';
     return c;
   }
@@ -1126,7 +1090,16 @@
 
   // ==== LISTS (shopping list + notes) ====================================
 
+  var SHOP_CATS = [
+    { key: 'groceries', emoji: '🥬', label: 'groceries' },
+    { key: 'house', emoji: '🏠', label: 'house' },
+    { key: 'gifts', emoji: '🎁', label: 'gifts' }
+  ];
+  var shopCat = 'groceries';
+  function itemCat(i) { return i.cat || 'groceries'; }
+
   function shoppingPanel() {
+    var today = Store.todayISO();
     var items = Store.state.shoppingList;
     var open = items.filter(function (i) { return !i.done; });
     var done = items.filter(function (i) { return i.done; });
@@ -1136,41 +1109,61 @@
       '<div class="shop-head"><h3>shopping 🛒</h3>' +
       (items.length ? '<span class="shop-count">' + (open.length ? open.length + ' to get' : 'all done ✓') + '</span>' : '') + '</div>' +
       '<form id="shopForm" class="shop-add" autocomplete="off">' +
-      '<input name="item" placeholder="add something…" autocomplete="off" enterkeyhint="done">' +
+      '<input name="item" placeholder="add to ' + shopCat + '…" autocomplete="off" enterkeyhint="done">' +
       '<button class="shop-add-btn" type="submit" aria-label="add">+</button></form>';
+    var catRow = el('<div class="due-picks"></div>');
+    SHOP_CATS.forEach(function (c) {
+      var b = el('<button type="button" class="chip' + (shopCat === c.key ? ' on' : '') + '">' + c.emoji + ' ' + c.label + '</button>');
+      b.addEventListener('click', function () {
+        var draft = card.querySelector('#shopForm input').value;
+        shopCat = c.key; render();
+        var inp = viewEl.querySelector('.shop-card #shopForm input');
+        if (inp) inp.value = draft;
+      });
+      catRow.appendChild(b);
+    });
+    card.appendChild(catRow);
+
     card.querySelector('#shopForm').addEventListener('submit', function (ev) {
       ev.preventDefault();
       var v = ev.target.item.value;
       var names = v.split(/[,\n]/).map(function (s) { return s.trim(); }).filter(Boolean);
       if (!names.length) return;
-      names.forEach(function (n) { Store.addShopItem(n); });
+      names.forEach(function (n) { Store.addShopItem(n, shopCat); });
       render();
-      var inp = viewEl.querySelector('#shopForm input');
+      var inp = viewEl.querySelector('.shop-card #shopForm input');
       if (inp) inp.focus();
     });
 
-    // usual items you've added before and that aren't on the list right now
+    // usual items for this category that aren't on the list right now
     var onList = {};
     open.forEach(function (i) { onList[i.name.toLowerCase()] = true; });
-    var usuals = Store.state.shopHistory.filter(function (n) { return !onList[n.toLowerCase()]; }).slice(0, 10);
+    var cats = Store.state.shopCats || {};
+    var usuals = Store.state.shopHistory.filter(function (n) {
+      return !onList[n.toLowerCase()] && (cats[n.toLowerCase()] || 'groceries') === shopCat;
+    }).slice(0, 10);
     if (usuals.length) {
       var chips = el('<div class="shop-usuals"></div>');
       usuals.forEach(function (n) {
         var chip = el('<button type="button" class="chip">+ ' + esc(n) + '</button>');
-        chip.addEventListener('click', function () { Store.addShopItem(n); render(); });
+        chip.addEventListener('click', function () { Store.addShopItem(n, shopCat); render(); });
         chips.appendChild(chip);
       });
       card.appendChild(chips);
     }
 
     function row(i) {
+      var flagged = !i.done && i.today && i.today <= today;
       var li = el('<li class="shop-item' + (i.done ? ' done' : '') + '">' +
         '<button class="shop-check' + (i.done ? ' on' : '') + '" aria-label="toggle">' + (i.done ? '✓' : '') + '</button>' +
         '<span class="shop-name">' + esc(i.name) + '</span>' +
+        (i.done ? '' : '<button class="today-flag' + (flagged ? ' on' : '') + '" title="need it today">' + (flagged ? 'today' : 'today?') + '</button>') +
         '<button class="icon-btn del" title="remove">✕</button></li>');
       function toggle() { Store.toggleShopItem(i.id); render(); }
       li.querySelector('.shop-check').addEventListener('click', function (e) { e.stopPropagation(); toggle(); });
       li.querySelector('.shop-name').addEventListener('click', toggle);
+      var fl = li.querySelector('.today-flag');
+      if (fl) fl.addEventListener('click', function (e) { e.stopPropagation(); Store.toggleShopToday(i.id); render(); });
       li.querySelector('.del').addEventListener('click', function (e) {
         e.stopPropagation(); Store.deleteShopItem(i.id); render();
       });
@@ -1178,25 +1171,28 @@
     }
 
     if (!items.length) {
-      card.appendChild(el('<p class="shop-empty">your list is empty. Add what you need above, and the things you add often will show up as quick chips ✨</p>'));
+      card.appendChild(el('<p class="shop-empty">your list is empty. Add what you need above. Things you add often show up as quick chips ✨</p>'));
+    } else if (!open.length) {
+      card.appendChild(el('<p class="shop-empty">everything’s in the cart 💅</p>'));
     } else {
-      if (open.length) {
+      SHOP_CATS.forEach(function (c) {
+        var mine = open.filter(function (i) { return itemCat(i) === c.key; });
+        if (!mine.length) return;
+        card.appendChild(el('<div class="task-divider">' + c.emoji + ' ' + c.label + ' · ' + mine.length + '</div>'));
         var ul = el('<ul class="shop-list"></ul>');
-        open.forEach(function (i) { ul.appendChild(row(i)); });
+        mine.forEach(function (i) { ul.appendChild(row(i)); });
         card.appendChild(ul);
-      } else {
-        card.appendChild(el('<p class="shop-empty">everything’s in the cart 💅</p>'));
-      }
-      if (done.length) {
-        var det = el('<details class="shop-cart"><summary>in the cart (' + done.length + ')</summary></details>');
-        var dul = el('<ul class="shop-list"></ul>');
-        done.forEach(function (i) { dul.appendChild(row(i)); });
-        det.appendChild(dul);
-        var clearBtn = el('<button class="link-btn" style="margin-top:10px">clear checked items</button>');
-        clearBtn.addEventListener('click', function () { Store.clearDoneShopItems(); render(); });
-        det.appendChild(clearBtn);
-        card.appendChild(det);
-      }
+      });
+    }
+    if (done.length) {
+      var det = el('<details class="shop-cart"><summary>in the cart (' + done.length + ')</summary></details>');
+      var dul = el('<ul class="shop-list"></ul>');
+      done.forEach(function (i) { dul.appendChild(row(i)); });
+      det.appendChild(dul);
+      var clearBtn = el('<button class="link-btn" style="margin-top:10px">clear checked items</button>');
+      clearBtn.addEventListener('click', function () { Store.clearDoneShopItems(); render(); });
+      det.appendChild(clearBtn);
+      card.appendChild(det);
     }
     return card;
   }
@@ -1335,9 +1331,9 @@
 
   views.lists = function () {
     var wrap = el('<section class="stack"></section>');
-    wrap.appendChild(el('<div class="hello"><h1>lists ✅</h1><p class="muted">groceries and to-dos</p></div>'));
-    wrap.appendChild(shoppingPanel());
+    wrap.appendChild(el('<div class="hello"><h1>lists ✅</h1><p class="muted">to-dos first, then shopping</p></div>'));
     wrap.appendChild(tasksPanel());
+    wrap.appendChild(shoppingPanel());
     return wrap;
   };
 
@@ -1561,180 +1557,32 @@
   }
 
   // ---- meds -----------------------------------------------------------------
-  function scheduleText(m) {
-    var slots = m.slots.map(function (k) { return slotInfo(k).label; }).join(' + ');
-    var days = m.days ? m.days.slice().sort().map(function (d) { return ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][d]; }).join(' ') : 'every day';
-    return slots + ' · ' + days;
-  }
-
-  function medsPanel() {
+  function medsCard() {
     var today = Store.todayISO();
-    var meds = Store.state.meds;
-    var wrap = el('<div class="stack"></div>');
-    var editingId = null;
-    var formSlots = ['morning'];
-    var formDays = [];
+    var done = Store.medsDone(today);
+    var streak = Store.medStreak();
+    var card = el('<div class="card meds-card"></div>');
+    card.appendChild(el('<div class="shop-head"><h3>meds 💊</h3>' +
+      (streak ? '<span class="shop-count">🔥 ' + plural(streak, 'day') + '</span>' : '') + '</div>'));
+    var big = el('<button type="button" class="med-big' + (done ? ' on' : '') + '">' +
+      (done ? '✓ taken today' : 'did you take your meds today?<small>tap when you have</small>') + '</button>');
+    big.addEventListener('click', function () { Store.setDailyMeds(today, !done); render(); });
+    card.appendChild(big);
 
-    if (meds.length) {
-      // ---- today ----
-      var due = Store.dosesDue(today);
-      var streak = Store.medStreak();
-      var todayCardEl = el('<div class="card"></div>');
-      todayCardEl.appendChild(el('<div class="card-head"><h3>today 💊</h3><span class="pill">' +
-        (streak > 0 ? '🔥 ' : '') + plural(streak, 'day') + ' streak</span></div>'));
-      if (!due.length) {
-        todayCardEl.appendChild(el('<p class="muted">nothing scheduled today.</p>'));
-      } else {
-        var ul = el('<ul class="entry-list"></ul>');
-        MED_SLOTS.forEach(function (slot) {
-          due.filter(function (d) { return d.slot === slot.key; }).forEach(function (d) {
-            var li = el('<li class="shop-item' + (d.taken ? ' done' : '') + '">' +
-              '<button class="checkin-btn' + (d.taken ? ' done-today' : ' primary') + '" title="toggle">✓</button>' +
-              '<span class="entry-main">' + slot.emoji + ' ' + esc(d.med.name) + (d.med.dose ? ' <span class="muted">· ' + esc(d.med.dose) + '</span>' : '') + '</span></li>');
-            function toggle() {
-              var nowTaken = Store.toggleDose(d.med.id, d.slot, today);
-              if (nowTaken) {
-                var stillDue = Store.dosesDue(today).some(function (x) { return !x.taken; });
-                toast(stillDue ? 'logged ✓' : 'all meds done for today 💅');
-              }
-              render();
-            }
-            li.querySelector('.checkin-btn').addEventListener('click', toggle);
-            li.querySelector('.entry-main').addEventListener('click', toggle);
-            ul.appendChild(li);
-          });
-        });
-        todayCardEl.appendChild(ul);
-        var left = due.filter(function (d) { return !d.taken; }).length;
-        todayCardEl.appendChild(el('<p class="vibe-note" style="margin-top:12px">' +
-          (left ? left + ' to go today' : 'all done for today ✓') + '</p>'));
-      }
-      wrap.appendChild(todayCardEl);
-
-      // ---- last 7 days ----
-      var weekCard = el('<div class="card"></div>');
-      weekCard.appendChild(el('<h3>last 7 days</h3>'));
-      var days7 = [];
-      for (var i = 6; i >= 0; i--) days7.push(Cycle.addDays(today, -i));
-      var head = el('<div class="med-week-row med-week-head"><span></span>' + days7.map(function (d) {
-        return '<span>' + DAY_LETTERS[new Date(d + 'T00:00:00').getDay()] + '</span>';
-      }).join('') + '</div>');
-      weekCard.appendChild(head);
-      meds.forEach(function (m) {
-        var row = el('<div class="med-week-row"><span class="med-week-name">' + esc(m.name) + '</span></div>');
-        days7.forEach(function (d) {
-          var doses = Store.dosesDue(d, m.id);
-          var takenN = doses.filter(function (x) { return x.taken; }).length;
-          var sym, cls;
-          if (!doses.length) { sym = '–'; cls = 'none'; }
-          else if (takenN === doses.length) { sym = '✓'; cls = 'full'; }
-          else if (takenN > 0) { sym = '◐'; cls = 'part'; }
-          else { sym = d === today ? '·' : '○'; cls = d === today ? 'pending' : 'miss'; }
-          var cell = el('<button type="button" class="med-cell ' + cls + '">' + sym + '</button>');
-          if (doses.length) {
-            cell.addEventListener('click', function () {
-              var allTaken = takenN === doses.length;
-              doses.forEach(function (x) {
-                if (allTaken || !x.taken) Store.toggleDose(m.id, x.slot, d);
-              });
-              render();
-            });
-          } else { cell.disabled = true; }
-          row.appendChild(cell);
-        });
-        weekCard.appendChild(row);
-      });
-      var adh = Store.medAdherence(30);
-      weekCard.appendChild(el('<p class="muted small" style="margin-top:12px">tap a day to mark all of that day’s doses taken (or undo it).' +
-        (adh.pct != null ? ' Last 30 days: ' + adh.taken + ' of ' + adh.due + ' doses taken (' + adh.pct + '%).' : '') + '</p>'));
-      wrap.appendChild(weekCard);
-
-      // ---- your meds ----
-      var listCard = el('<div class="card"></div>');
-      listCard.appendChild(el('<h3>your meds</h3>'));
-      var mul = el('<ul class="entry-list"></ul>');
-      meds.forEach(function (m) {
-        var s = Store.medStreak(m.id);
-        var li = el('<li><span class="entry-main">' + esc(m.name) + (m.dose ? ' · ' + esc(m.dose) : '') +
-          '<div class="muted small">' + esc(scheduleText(m)) + (s > 1 ? ' · 🔥 ' + s + 'd' : '') + '</div></span>' +
-          '<button class="icon-btn" title="edit">✏️</button><button class="icon-btn del" title="delete">✕</button></li>');
-        li.querySelector('[title=edit]').addEventListener('click', function () { startEdit(m); });
-        li.querySelector('.del').addEventListener('click', function () {
-          if (confirm('Remove “' + m.name + '” and its history?')) { Store.deleteMed(m.id); render(); }
-        });
-        mul.appendChild(li);
-      });
-      listCard.appendChild(mul);
-      wrap.appendChild(listCard);
-    } else {
-      wrap.appendChild(el('<div class="card"><h3>meds 💊</h3><p class="muted">Add what you take and when. Each day you take everything on schedule extends your meds streak, which shows up on the fitness tab next to your fuel and fit streaks.</p></div>'));
+    var week = el('<div class="med-dots"></div>');
+    for (var i = 6; i >= 0; i--) {
+      (function (date) {
+        var taken = Store.medsDone(date);
+        var dow = new Date(date + 'T00:00:00').getDay();
+        var b = el('<button type="button" class="med-dot' + (taken ? ' on' : '') + (date === today ? ' today' : '') + '">' +
+          '<span class="med-dot-l">' + DAY_LETTERS[dow] + '</span><span class="med-dot-c">' + (taken ? '✓' : '') + '</span></button>');
+        b.addEventListener('click', function () { Store.setDailyMeds(date, !taken); render(); });
+        week.appendChild(b);
+      })(Cycle.addDays(today, -i));
     }
-
-    // ---- add / edit form ----
-    var formCard = el('<div class="card"></div>');
-    formCard.innerHTML = '<h3 id="medFormTitle">' + (meds.length ? 'add another' : 'add a med') + '</h3>' +
-      '<form id="medForm" class="form-grid">' +
-      '<label class="wide">name<input name="name" placeholder="e.g. vitamin D" autocomplete="off" required></label>' +
-      '<label class="wide">dose (optional)<input name="dose" placeholder="e.g. 2000 IU" autocomplete="off"></label>' +
-      '<label class="wide">taking it since<span class="date-wrap"><input name="start" type="date" max="' + today + '" value="' + today + '"></span></label>' +
-      '<div class="wide"><div class="recent-label">when?</div><div class="recent-chips" id="slotChips" style="margin-bottom:0"></div></div>' +
-      '<div class="wide"><div class="recent-label">which days? (none selected = every day)</div><div class="recent-chips" id="dayChips" style="margin-bottom:0"></div></div>' +
-      '<button class="btn primary wide" type="submit" id="medSubmit">add med</button>' +
-      '<button type="button" class="link-btn wide" id="medCancel" style="display:none">cancel edit</button>' +
-      '</form>';
-    wrap.appendChild(formCard);
-    var form = formCard.querySelector('#medForm');
-    var slotChips = formCard.querySelector('#slotChips');
-    var dayChips = formCard.querySelector('#dayChips');
-
-    function drawChips() {
-      slotChips.innerHTML = ''; dayChips.innerHTML = '';
-      MED_SLOTS.forEach(function (s) {
-        var on = formSlots.indexOf(s.key) !== -1;
-        var c = el('<button type="button" class="chip' + (on ? ' on' : '') + '">' + s.emoji + ' ' + s.label + '</button>');
-        c.addEventListener('click', function () {
-          var i = formSlots.indexOf(s.key);
-          if (i !== -1) { if (formSlots.length > 1) formSlots.splice(i, 1); } else formSlots.push(s.key);
-          drawChips();
-        });
-        slotChips.appendChild(c);
-      });
-      DAY_LETTERS.forEach(function (l, dIdx) {
-        var on = formDays.indexOf(dIdx) !== -1;
-        var c = el('<button type="button" class="chip' + (on ? ' on' : '') + '">' + ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][dIdx] + '</button>');
-        c.addEventListener('click', function () {
-          var i = formDays.indexOf(dIdx);
-          if (i !== -1) formDays.splice(i, 1); else formDays.push(dIdx);
-          drawChips();
-        });
-        dayChips.appendChild(c);
-      });
-    }
-    drawChips();
-
-    function startEdit(m) {
-      editingId = m.id;
-      form.name.value = m.name; form.dose.value = m.dose || ''; form.start.value = m.start || today;
-      formSlots = m.slots.slice(); formDays = m.days ? m.days.slice() : [];
-      drawChips();
-      formCard.querySelector('#medFormTitle').textContent = 'edit med';
-      formCard.querySelector('#medSubmit').textContent = 'save changes';
-      formCard.querySelector('#medCancel').style.display = '';
-      formCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-    formCard.querySelector('#medCancel').addEventListener('click', function () { render(); });
-    form.addEventListener('submit', function (ev) {
-      ev.preventDefault();
-      var name = form.name.value.trim();
-      if (!name) return;
-      var startVal = form.start.value && form.start.value <= today ? form.start.value : today;
-      var data = { name: name, dose: form.dose.value.trim(), slots: formSlots.slice(), days: formDays.slice(), start: startVal };
-      if (editingId) { Store.updateMed(editingId, data); toast('updated ✓'); }
-      else { Store.addMed(data); toast('added ✨'); }
-      render();
-    });
-
-    return wrap;
+    card.appendChild(week);
+    card.appendChild(el('<p class="muted small" style="margin:12px 0 0;text-align:center">tap a past day to fix it</p>'));
+    return card;
   }
 
   views.wellness = function () {
@@ -1742,26 +1590,10 @@
     var today = Store.todayISO();
     var info = Cycle.analyze(Store.cyclesSummary(), today, Store.isPeriodDay(today));
     var wrap = el('<section class="stack"></section>');
-
-    var parts = [];
-    if (info) parts.push((Store.isPeriodDay(today) ? 'period day ' : 'cycle day ') + info.dayNum);
-    var pending = Store.dosesDue(today).filter(function (d) { return !d.taken; }).length;
-    if (pending) parts.push(plural(pending, 'med') + ' to go');
     wrap.appendChild(el('<div class="hello"><h1>wellness 🌿</h1><p class="muted">' +
-      esc(parts.length ? parts.join(' · ') : 'period + meds, all in one place') + '</p></div>'));
-
-    var seg = el('<div class="seg" style="margin-bottom:0">' +
-      '<button type="button" class="seg-btn' + (wellnessTab === 'period' ? ' active' : '') + '" data-tab="period">🩸 period</button>' +
-      '<button type="button" class="seg-btn' + (wellnessTab === 'meds' ? ' active' : '') + '" data-tab="meds">💊 meds' + (pending ? ' •' : '') + '</button></div>');
-    seg.querySelectorAll('.seg-btn').forEach(function (b) {
-      b.addEventListener('click', function () {
-        wellnessTab = b.dataset.tab;
-        try { localStorage.setItem(WELLNESS_TAB_KEY, wellnessTab); } catch (e) { /* ignore */ }
-        render();
-      });
-    });
-    wrap.appendChild(seg);
-    wrap.appendChild(wellnessTab === 'meds' ? medsPanel() : periodPanel(info));
+      esc(info ? (Store.isPeriodDay(today) ? 'period day ' : 'cycle day ') + info.dayNum : 'meds + period') + '</p></div>'));
+    wrap.appendChild(medsCard());
+    wrap.appendChild(periodPanel(info));
     return wrap;
   };
 

@@ -35,6 +35,7 @@ var Store = (function () {
       shoppingList: [],     // {id,name,done}
       shopHistory: [],      // names you've added before, newest first — quick re-add chips
       notes: [],            // {id,title,body,updated} — retired; converted into tasks
+      shopCats: {},         // lowercase item name -> 'groceries' | 'house' | 'gifts'
       tasks: [],            // {id,title,due:'YYYY-MM-DD'|null,done,doneAt,created}
       meds: [],             // {id,name,dose,slots:[morning|afternoon|evening|bedtime],days:null|[0-6],start}
       medLog: [],           // {date,medId,slot} — one entry per dose taken
@@ -293,14 +294,24 @@ var Store = (function () {
   }
 
   // ---- lists: shopping list + notes ----------------------------------------
-  function addShopItem(name) {
+  function addShopItem(name, cat) {
     name = (name || '').trim();
     if (!name) return;
+    cat = cat || 'groceries';
     var k = name.toLowerCase();
+    if (!state.shopCats) state.shopCats = {};
     var existing = state.shoppingList.find(function (i) { return i.name.toLowerCase() === k; });
     if (existing) existing.done = false;
-    else state.shoppingList.push({ id: uid(), name: name, done: false });
+    else state.shoppingList.push({ id: uid(), name: name, done: false, cat: cat });
+    state.shopCats[k] = existing ? (existing.cat || cat) : cat;
     state.shopHistory = [name].concat(state.shopHistory.filter(function (n) { return n.toLowerCase() !== k; })).slice(0, 60);
+    save();
+  }
+  // flag an item as something that has to be bought today
+  function toggleShopToday(id) {
+    var i = state.shoppingList.find(function (x) { return x.id === id; });
+    if (!i) return;
+    i.today = i.today ? null : todayISO();
     save();
   }
   function toggleShopItem(id) {
@@ -536,6 +547,26 @@ var Store = (function () {
     return { due: due, taken: taken, pct: due ? Math.round((taken / due) * 100) : null };
   }
 
+  // the simple version: one daily "did you take your meds?" check-in.
+  function medsDone(date) {
+    var due = dosesDue(date);
+    return due.length > 0 && due.every(function (d) { return d.taken; });
+  }
+  function setDailyMeds(date, taken) {
+    if (!state.meds.length) {
+      state.meds.push({ id: uid(), name: 'meds', dose: '', slots: ['morning'], days: null, start: addDaysISO(todayISO(), -13) });
+    }
+    if (taken) state.meds.forEach(function (m) { if (date < m.start) m.start = date; });
+    dosesDue(date).forEach(function (d) {
+      if (d.taken !== taken) {
+        var i = state.medLog.findIndex(function (l) { return l.medId === d.med.id && l.slot === d.slot && l.date === date; });
+        if (i !== -1) state.medLog.splice(i, 1);
+        else state.medLog.push({ date: date, medId: d.med.id, slot: d.slot });
+      }
+    });
+    save();
+  }
+
   // ---- profile --------------------------------------------------------
   function setProfile(p) {
     state.profile = Object.assign({}, state.profile, p);
@@ -628,6 +659,9 @@ var Store = (function () {
     toggleShopItem: toggleShopItem,
     deleteShopItem: deleteShopItem,
     clearDoneShopItems: clearDoneShopItems,
+    toggleShopToday: toggleShopToday,
+    medsDone: medsDone,
+    setDailyMeds: setDailyMeds,
     addTask: addTask,
     updateTask: updateTask,
     toggleTask: toggleTask,
