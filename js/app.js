@@ -879,6 +879,13 @@
     return streak;
   }
 
+  // judged on the same rounded percentage the fuel check shows, so a day that
+  // reads "110%" always counts
+  function inCalorieBand(cal, target) {
+    var pct = Math.round((cal / target) * 100);
+    return pct >= 90 && pct <= 110;
+  }
+
   function fuelFitStreaks() {
     var workoutDays = {};
     Store.state.workouts.forEach(function (w) { workoutDays[w.date] = true; });
@@ -892,7 +899,7 @@
       Store.state.meals.forEach(function (m) { calByDay[m.date] = (calByDay[m.date] || 0) + (Number(m.calories) || 0); });
       Object.keys(calByDay).forEach(function (date) {
         var cal = calByDay[date];
-        if (cal >= t.calories * 0.9 && cal <= t.calories * 1.1) foodDays[date] = true;
+        if (inCalorieBand(cal, t.calories)) foodDays[date] = true;
       });
     }
     return { fit: consecutiveStreak(workoutDays), fuel: consecutiveStreak(foodDays) };
@@ -921,7 +928,7 @@
         hasFood: hasFood,
         calories: cal,
         caloriesPct: (t && hasFood) ? Math.round((cal / t.calories) * 100) : null,
-        calHit: !!(t && hasFood && cal >= t.calories * 0.9 && cal <= t.calories * 1.1),
+        calHit: !!(t && hasFood && inCalorieBand(cal, t.calories)),
         protein: protein,
         proteinPct: (t && hasFood) ? Math.round((protein / t.protein) * 100) : null,
         proteinHit: !!(t && hasFood && protein >= t.protein * 0.9),
